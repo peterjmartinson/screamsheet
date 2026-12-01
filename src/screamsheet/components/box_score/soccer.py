@@ -18,6 +18,7 @@ from ...providers.soccer_provider import (
     SoccerDataProvider,
     resolve_player_list,
     resolve_team_list,
+    team_name_matches,
 )
 from ..registry import ComponentRegistry
 from .base import BoxScoreComponent
@@ -149,7 +150,7 @@ class SoccerBoxScoreComponent(BoxScoreComponent):
             return
 
         if not self.fixture_id:
-            # Check favorite_teams if specified
+            # Check favorite_teams if specified (match by team_id first, then by normalized name)
             if self.favorite_teams:
                 scores = getattr(self.provider, "get_game_scores", lambda d: [])(self.date)
                 completed = [
@@ -163,6 +164,18 @@ class SoccerBoxScoreComponent(BoxScoreComponent):
                             break
                     if self.fixture_id:
                         break
+                if not self.fixture_id:
+                    for _, fav_name in self.favorite_teams:
+                        if not fav_name:
+                            continue
+                        for g in completed:
+                            if team_name_matches(fav_name, g.get("home_team", "")) or team_name_matches(
+                                fav_name, g.get("away_team", "")
+                            ):
+                                self.fixture_id = int(g["fixture_id"])
+                                break
+                        if self.fixture_id:
+                            break
 
             if not self.fixture_id:
                 motd = getattr(self.provider, "get_match_of_the_day", lambda d: None)(self.date)
@@ -559,3 +572,77 @@ class SoccerBoxScoreComponent(BoxScoreComponent):
         )
         elements.append(legend_t)
         return elements
+
+    def render_markdown(self) -> str:
+        """Render the Match of the Day deep dive (or off-day tracker) in Markdown."""
+        if not self.data:
+            self.fetch_data()
+
+        if not self.data:
+            return ""
+
+        if not self.data.get("has_match") or not self.data.get("box"):
+            primary_team = (
+                self.favorite_teams[0]
+                if self.favorite_teams
+                else (AL_NASSR_TEAM_ID, "Al-Nassr")
+            )
+            primary_player = self.favorite_players[0] if self.favorite_players else None
+            title = (
+                f"{primary_player['full_name']} — Off-Day Tracker"
+                if primary_player
+                else f"{primary_team[1]} — Off-Day Tracker"
+            )
+            return f"### {title}\n\nNo competitive fixtures were played yesterday."
+
+        box = self.data["box"]
+        summary = self.data.get("summary", "") or ""
+        home = box.get("home_team", {})
+        away = box.get("away_team", {})
+        h_name = home.get("name", "Home")
+        a_name = away.get("name", "Away")
+        h_score = home.get("score", 0)
+        a_score = away.get("score", 0)
+        comp = box.get("competition", "International Match")
+
+        lines: List[str] = [
+            f"### {h_name} {h_score} – {a_score} {a_name}",
+            f"*{comp}*",
+            "",
+        ]
+
+        spotlight = box.get("player_spotlight") or box.get("ronaldo_spotlight")
+        if spotlight and spotlight.get("featured"):
+            label = spotlight.get("label", "PLAYER SPOTLIGHT")
+            p_name = spotlight.get("player_name", "")
+            rating = spotlight.get("rating", "")
+            goals = spotlight.get("goals", 0)
+            lines.append(f"**{label}:** {p_name} | Rating: {rating} | Goals: {goals}".strip())
+            lines.append("")
+
+        if summary.strip():
+            lines.append("#### Game Recap")
+            lines.append("")
+            lines.append(summary.strip())
+            lines.append("")
+
+        metrics = box.get("team_metrics", [])
+        if metrics:
+            lines.append("#### Team Comparison")
+            lines.append(f"| Metric | {h_name} | {a_name} |")
+            lines.append("| :--- | :---: | :---: |")
+            for m in metrics:
+                lines.append(f"| {m.get('label', '')} | {m.get('home', '')} | {m.get('away', '')} |")
+            lines.append("")
+
+        events = box.get("key_events", [])
+        if events:
+            lines.append("#### Key Match Events")
+            lines.append("| Min | Event | Player / Detail |")
+            lines.append("| :---: | :---: | :--- |")
+            for ev in events[:6]:
+                detail = f"{ev.get('player', '')} ({ev.get('detail', '')})".strip()
+                lines.append(f"| {ev.get('minute', '')} | {ev.get('type', '')} | {detail} |")
+            lines.append("")
+
+        return "\n".join(lines).strip()

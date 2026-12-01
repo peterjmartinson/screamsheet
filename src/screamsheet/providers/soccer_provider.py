@@ -5,8 +5,10 @@ import json
 import logging
 import math
 import os
+import re
+import unicodedata
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 import requests
@@ -20,7 +22,7 @@ from ..db.soccer_db import (
 
 logger = logging.getLogger(__name__)
 
-AL_NASSR_TEAM_ID = 1005
+AL_NASSR_TEAM_ID = 2939
 PORTUGAL_TEAM_ID = 27
 CR7_PLAYER_ID = 874
 
@@ -31,7 +33,8 @@ TARGET_LEAGUES: Dict[int, str] = {
     39: "Premier League",
     140: "La Liga",
     17: "AFC Champions League Elite",
-    308: "King's Cup",
+    18: "AFC Champions League Two",
+    504: "King's Cup",
     5: "UEFA Nations League",
     32: "World Cup Qualifiers",
 }
@@ -53,19 +56,47 @@ MARQUEE_CLUBS: Dict[int, str] = {
 LEAGUE_TIER_POINTS: Dict[int, int] = {
     2: 100,
     17: 85,
+    18: 75,
     39: 75,
     140: 65,
     307: 60,
     5: 70,
     32: 70,
-    308: 50,
+    504: 55,
     6: 85,
     12: 75,
     399: 60,
 }
 
 
-def resolve_team_list(raw_teams: Optional[List[Any]]) -> List[Tuple[int, str]]:
+_SECONDARY_SQUAD_RE = re.compile(r"\b(w|women|u\d{2}|b|ii|iii|stars)\b", re.IGNORECASE)
+
+
+def _norm_team_name(name: str) -> str:
+    """Normalize a soccer team name for resilient comparison."""
+    decomposed = unicodedata.normalize("NFKD", str(name or ""))
+    ascii_only = decomposed.encode("ascii", "ignore").decode("ascii").lower()
+    return re.sub(r"[^a-z0-9]+", " ", ascii_only).strip()
+
+
+def team_name_matches(favorite_name: str, fixture_team_name: str) -> bool:
+    """Return True if *fixture_team_name* matches *favorite_name* (ignoring accents/hyphens)."""
+    fav = _norm_team_name(favorite_name)
+    fx = _norm_team_name(fixture_team_name)
+    if not fav or not fx:
+        return False
+    if fav == fx:
+        return True
+    # Avoid matching women's/youth/exhibition squads unless explicitly requested
+    if _SECONDARY_SQUAD_RE.search(fx) and not _SECONDARY_SQUAD_RE.search(fav):
+        return False
+    return len(fav) >= 4 and (fx.startswith(f"{fav} ") or fav.startswith(f"{fx} "))
+
+
+def resolve_team_list(
+    raw_teams: Optional[List[Any]],
+    allow_api_fallback: bool = True,
+) -> List[Tuple[int, str]]:
     """Resolve a list of team entries/names/tuples into [(team_id, full_name), ...]."""
     if not raw_teams:
         return []
@@ -79,7 +110,7 @@ def resolve_team_list(raw_teams: Optional[List[Any]]) -> List[Tuple[int, str]]:
             resolved.append((int(item["id"]), str(item["name"])))
         else:
             q = item.get("name") if isinstance(item, dict) else item
-            hit = resolve_soccer_team(q)
+            hit = resolve_soccer_team(q, allow_api_fallback=allow_api_fallback)
             if hit:
                 resolved.append((int(hit["team_id"]), str(hit["full_name"])))
             elif isinstance(q, int):
@@ -140,20 +171,26 @@ def resolve_league_dict(raw_leagues: Optional[List[Any]]) -> Dict[int, str]:
 def score_fixture_for_motd(
     fixture: Dict[str, Any],
     favorite_team_ids: Optional[List[int]] = None,
+    favorite_team_names: Optional[Sequence[str]] = None,
 ) -> float:
     """Calculate an excitement score for selecting Match of the Day."""
     home_id = fixture.get("home_id") or fixture.get("teams", {}).get("home", {}).get("id")
     away_id = fixture.get("away_id") or fixture.get("teams", {}).get("away", {}).get("id")
+    home_name = fixture.get("home_team") or fixture.get("teams", {}).get("home", {}).get("name") or ""
+    away_name = fixture.get("away_team") or fixture.get("teams", {}).get("away", {}).get("name") or ""
 
     # 1. Subscriber Affinity Locks (or default Al-Nassr / Portugal)
-    if favorite_team_ids:
-        for rank, fav_id in enumerate(favorite_team_ids):
+    if favorite_team_ids or favorite_team_names:
+        for rank, fav_id in enumerate(favorite_team_ids or []):
             if fav_id in (home_id, away_id):
                 return max(5000.0, 10000.0 - rank * 1500.0)
+        for rank, fav_name in enumerate(favorite_team_names or []):
+            if team_name_matches(fav_name, home_name) or team_name_matches(fav_name, away_name):
+                return max(5000.0, 10000.0 - rank * 1500.0)
     else:
-        if AL_NASSR_TEAM_ID in (home_id, away_id):
+        if AL_NASSR_TEAM_ID in (home_id, away_id) or team_name_matches("Al-Nassr", home_name) or team_name_matches("Al-Nassr", away_name):
             return 10000.0
-        if PORTUGAL_TEAM_ID in (home_id, away_id):
+        if PORTUGAL_TEAM_ID in (home_id, away_id) or team_name_matches("Portugal", home_name) or team_name_matches("Portugal", away_name):
             return 8000.0
 
     league_id = fixture.get("league_id") or fixture.get("league", {}).get("id")
@@ -209,11 +246,16 @@ class SoccerDataProvider(SportsDataProvider):
 
         # Configurable subscriber preferences
         raw_teams = config.get("favorite_teams") or config.get("teams")
-        self.favorite_teams: List[Tuple[int, str]] = (
-            resolve_team_list(raw_teams)
-            if raw_teams is not None
-            else [(AL_NASSR_TEAM_ID, "Al-Nassr"), (PORTUGAL_TEAM_ID, "Portugal")]
-        )
+        if raw_teams is not None:
+            self.favorite_teams: List[Tuple[int, str]] = resolve_team_list(raw_teams)
+        else:
+            # Resolve defaults through the live DB catalog so API-synced IDs always win
+            resolved_defaults = resolve_team_list(["Al-Nassr", "Portugal"], allow_api_fallback=False)
+            self.favorite_teams = (
+                resolved_defaults
+                if len(resolved_defaults) == 2 and all(tid < 900000 for tid, _ in resolved_defaults)
+                else [(AL_NASSR_TEAM_ID, "Al-Nassr"), (PORTUGAL_TEAM_ID, "Portugal")]
+            )
 
         raw_players = config.get("favorite_players") or config.get("players")
         if raw_players is not None:
@@ -307,9 +349,12 @@ class SoccerDataProvider(SportsDataProvider):
             return []
 
         fav_team_ids = {tid for tid, _ in self.favorite_teams}
+        fav_team_names = [tname for _, tname in self.favorite_teams if tname]
         for p in self.favorite_players:
             if p.get("current_team_id"):
                 fav_team_ids.add(int(p["current_team_id"]))
+            if p.get("current_team_name") and p["current_team_name"] not in fav_team_names:
+                fav_team_names.append(str(p["current_team_name"]))
 
         games: List[Dict[str, Any]] = []
         for item in fixtures_raw:
@@ -319,12 +364,19 @@ class SoccerDataProvider(SportsDataProvider):
             away = item.get("teams", {}).get("away", {})
             hid = home.get("id")
             aid = away.get("id")
+            hname = home.get("name", "Home")
+            aname = away.get("name", "Away")
 
-            # Match target league or any favorite team/player's club
+            # Match target league or any favorite team/player's club (by ID or name)
+            matches_fav_name = any(
+                team_name_matches(fn, hname) or team_name_matches(fn, aname)
+                for fn in fav_team_names
+            )
             if (
                 lid not in self.target_leagues
                 and hid not in fav_team_ids
                 and aid not in fav_team_ids
+                and not matches_fav_name
             ):
                 continue
 
@@ -427,10 +479,20 @@ class SoccerDataProvider(SportsDataProvider):
         if not completed:
             return None
         fav_ids = [tid for tid, _ in self.favorite_teams]
+        fav_names = [tname for _, tname in self.favorite_teams if tname]
         for p in self.favorite_players:
             if p.get("current_team_id") and int(p["current_team_id"]) not in fav_ids:
                 fav_ids.append(int(p["current_team_id"]))
-        return max(completed, key=lambda f: score_fixture_for_motd(f, favorite_team_ids=fav_ids))
+            if p.get("current_team_name") and str(p["current_team_name"]) not in fav_names:
+                fav_names.append(str(p["current_team_name"]))
+        return max(
+            completed,
+            key=lambda f: score_fixture_for_motd(
+                f,
+                favorite_team_ids=fav_ids,
+                favorite_team_names=fav_names,
+            ),
+        )
 
     def get_upcoming_fixtures(self, team_id: int, team_name: str = "", limit: int = 2) -> List[Dict[str, Any]]:
         """Fetch the next upcoming scheduled fixtures for a favorite team."""
@@ -784,9 +846,9 @@ class SoccerDataProvider(SportsDataProvider):
                 "date": date_str,
                 "league_id": 307,
                 "league_name": "Saudi Pro League",
-                "home_id": 1005,
+                "home_id": AL_NASSR_TEAM_ID,
                 "home_team": "Al-Nassr",
-                "away_id": 1007,
+                "away_id": 2932,
                 "away_team": "Al-Hilal",
                 "home_score": 3,
                 "away_score": 1,
@@ -826,19 +888,19 @@ class SoccerDataProvider(SportsDataProvider):
     def _sample_standings(self, league_id: int, league_name: str = "") -> pd.DataFrame:
         if league_id == 307:
             return pd.DataFrame([
-                {"rank": 1, "team": "Al-Hilal", "team_id": 1007, "mp": 10, "w": 9, "d": 1, "l": 0, "gd": "+21", "pts": 28, "form": "WWWDW"},
-                {"rank": 2, "team": "Al-Nassr", "team_id": 1005, "mp": 10, "w": 8, "d": 2, "l": 0, "gd": "+19", "pts": 26, "form": "WWWWW"},
-                {"rank": 3, "team": "Al-Ittihad", "team_id": 1003, "mp": 10, "w": 8, "d": 0, "l": 2, "gd": "+14", "pts": 24, "form": "LWWWW"},
-                {"rank": 4, "team": "Al-Shabab", "team_id": 1008, "mp": 10, "w": 7, "d": 0, "l": 3, "gd": "+8", "pts": 21, "form": "WLWLW"},
-                {"rank": 5, "team": "Al-Qadsiah", "team_id": 1009, "mp": 10, "w": 6, "d": 1, "l": 3, "gd": "+5", "pts": 19, "form": "DWLWW"},
+                {"rank": 1, "team": "Al-Hilal", "team_id": 2932, "mp": 10, "w": 9, "d": 1, "l": 0, "gd": "+21", "pts": 28, "form": "WWWDW"},
+                {"rank": 2, "team": "Al-Nassr", "team_id": AL_NASSR_TEAM_ID, "mp": 10, "w": 8, "d": 2, "l": 0, "gd": "+19", "pts": 26, "form": "WWWWW"},
+                {"rank": 3, "team": "Al-Ittihad", "team_id": 2938, "mp": 10, "w": 8, "d": 0, "l": 2, "gd": "+14", "pts": 24, "form": "LWWWW"},
+                {"rank": 4, "team": "Al-Shabab", "team_id": 2940, "mp": 10, "w": 7, "d": 0, "l": 3, "gd": "+8", "pts": 21, "form": "WLWLW"},
+                {"rank": 5, "team": "Al-Qadsiah", "team_id": 2933, "mp": 10, "w": 6, "d": 1, "l": 3, "gd": "+5", "pts": 19, "form": "DWLWW"},
             ])
         if league_id == 399 or "npfl" in league_name.lower() or "nigeria" in league_name.lower():
             return pd.DataFrame([
                 {"rank": 1, "team": "Remo Stars", "team_id": 5210, "mp": 12, "w": 8, "d": 2, "l": 2, "gd": "+11", "pts": 26, "form": "WWLDW"},
-                {"rank": 2, "team": "Enyimba", "team_id": 5203, "mp": 12, "w": 7, "d": 3, "l": 2, "gd": "+9", "pts": 24, "form": "WDWWW"},
-                {"rank": 3, "team": "Rangers International", "team_id": 5209, "mp": 12, "w": 6, "d": 4, "l": 2, "gd": "+7", "pts": 22, "form": "DWWLD"},
-                {"rank": 4, "team": "Kano Pillars", "team_id": 5205, "mp": 12, "w": 6, "d": 2, "l": 4, "gd": "+4", "pts": 20, "form": "WLWWL"},
-                {"rank": 5, "team": "Shooting Stars", "team_id": 5212, "mp": 12, "w": 5, "d": 3, "l": 4, "gd": "+2", "pts": 18, "form": "LWDWL"},
+                {"rank": 2, "team": "Enyimba", "team_id": 5177, "mp": 12, "w": 7, "d": 3, "l": 2, "gd": "+9", "pts": 24, "form": "WDWWW"},
+                {"rank": 3, "team": "Enugu Rangers", "team_id": 5176, "mp": 12, "w": 6, "d": 4, "l": 2, "gd": "+7", "pts": 22, "form": "DWWLD"},
+                {"rank": 4, "team": "Kano Pillars", "team_id": 5183, "mp": 12, "w": 6, "d": 2, "l": 4, "gd": "+4", "pts": 20, "form": "WLWWL"},
+                {"rank": 5, "team": "Shooting Stars", "team_id": 5504, "mp": 12, "w": 5, "d": 3, "l": 4, "gd": "+2", "pts": 18, "form": "LWDWL"},
             ])
         return pd.DataFrame([
             {"rank": 1, "team": "Liverpool", "team_id": 40, "mp": 10, "w": 8, "d": 1, "l": 1, "gd": "+11", "pts": 25, "form": "WDWWW"},

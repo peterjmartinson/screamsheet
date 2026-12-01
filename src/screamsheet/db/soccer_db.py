@@ -17,9 +17,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Sequence
 
 import requests
 from sqlalchemy import Column, Integer, String, Text, create_engine, text
@@ -165,13 +168,31 @@ SOCCER_LEAGUE_SEEDS: List[Dict[str, Any]] = [
         "aliases": ["afc champions league", "afc_champions_league", "afc champions league elite", "acl", "asian champions league"],
     },
     {
-        "league_id": 308,
+        "league_id": 18,
+        "name": "AFC Champions League Two",
+        "country": "World",
+        "league_type": "Cup",
+        "current_season": 2026,
+        "tier_points": 75,
+        "aliases": ["afc champions league two", "afc champions league 2", "afc_champions_league_two", "acl 2", "acl two"],
+    },
+    {
+        "league_id": 504,
         "name": "King's Cup",
         "country": "Saudi-Arabia",
         "league_type": "Cup",
         "current_season": 2026,
         "tier_points": 55,
         "aliases": ["kings cup", "king's cup", "kings_cup", "saudi kings cup"],
+    },
+    {
+        "league_id": 826,
+        "name": "Super Cup",
+        "country": "Saudi-Arabia",
+        "league_type": "Cup",
+        "current_season": 2026,
+        "tier_points": 55,
+        "aliases": ["saudi super cup", "saudi_super_cup"],
     },
     {
         "league_id": 5,
@@ -249,12 +270,12 @@ SOCCER_LEAGUE_SEEDS: List[Dict[str, Any]] = [
 
 SOCCER_TEAM_SEEDS: List[Dict[str, Any]] = [
     # Saudi Pro League
-    {"team_id": 1005, "full_name": "Al-Nassr", "abbrev": "ALN", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307,
+    {"team_id": 2939, "full_name": "Al-Nassr", "abbrev": "NAS", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307,
      "aliases": ["al-nassr", "al nassr", "alnassr", "nassr", "al-nassr fc", "al nassr fc"]},
-    {"team_id": 1007, "full_name": "Al-Hilal", "abbrev": "HIL", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307,
-     "aliases": ["al-hilal", "al hilal", "hilal"]},
-    {"team_id": 1003, "full_name": "Al-Ittihad", "abbrev": "ITT", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307,
-     "aliases": ["al-ittihad", "al ittihad", "ittihad"]},
+    {"team_id": 2932, "full_name": "Al-Hilal", "abbrev": "HIL", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307,
+     "aliases": ["al-hilal", "al hilal", "hilal", "al-hilal saudi fc", "al hilal saudi fc"]},
+    {"team_id": 2938, "full_name": "Al-Ittihad", "abbrev": "ITT", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307,
+     "aliases": ["al-ittihad", "al ittihad", "ittihad", "al-ittihad fc", "al ittihad fc"]},
     # Premier League
     {"team_id": 42, "full_name": "Arsenal", "abbrev": "ARS", "country": "England", "is_national": 0, "primary_league_id": 39,
      "aliases": ["arsenal", "arsenal fc", "the gunners", "gunners"]},
@@ -277,7 +298,7 @@ SOCCER_TEAM_SEEDS: List[Dict[str, Any]] = [
      "aliases": ["atletico madrid", "atletico", "atleti"]},
     # Serie A / Bundesliga / Ligue 1 / Turkey
     {"team_id": 157, "full_name": "Bayern Munich", "abbrev": "BAY", "country": "Germany", "is_national": 0, "primary_league_id": 78,
-     "aliases": ["bayern munich", "bayern", "fc bayern"]},
+     "aliases": ["bayern munich", "bayern münchen", "bayern munchen", "bayern", "fc bayern", "fc bayern munchen"]},
     {"team_id": 165, "full_name": "Borussia Dortmund", "abbrev": "BVB", "country": "Germany", "is_national": 0, "primary_league_id": 78,
      "aliases": ["borussia dortmund", "dortmund", "bvb"]},
     {"team_id": 85, "full_name": "Paris Saint-Germain", "abbrev": "PSG", "country": "France", "is_national": 0, "primary_league_id": 61,
@@ -295,13 +316,13 @@ SOCCER_TEAM_SEEDS: List[Dict[str, Any]] = [
     {"team_id": 645, "full_name": "Galatasaray", "abbrev": "GAL", "country": "Turkey", "is_national": 0, "primary_league_id": 203,
      "aliases": ["galatasaray", "gala"]},
     # Nigerian Premier Football League (NPFL)
-    {"team_id": 5203, "full_name": "Enyimba", "abbrev": "ENY", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
+    {"team_id": 5177, "full_name": "Enyimba", "abbrev": "ENY", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
      "aliases": ["enyimba", "enyimba fc", "enyimba international", "peoples elephant"]},
-    {"team_id": 5205, "full_name": "Kano Pillars", "abbrev": "KAN", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
+    {"team_id": 5183, "full_name": "Kano Pillars", "abbrev": "KAN", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
      "aliases": ["kano pillars", "pillars", "sai masu gida"]},
-    {"team_id": 5209, "full_name": "Rangers International", "abbrev": "RAN", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
+    {"team_id": 5176, "full_name": "Rangers International", "abbrev": "ENU", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
      "aliases": ["enugu rangers", "rangers international", "flying antelopes"]},
-    {"team_id": 5212, "full_name": "Shooting Stars", "abbrev": "3SC", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
+    {"team_id": 5504, "full_name": "Shooting Stars", "abbrev": "3SC", "country": "Nigeria", "is_national": 0, "primary_league_id": 399,
      "aliases": ["shooting stars", "3sc", "ibadan"]},
     # National Teams
     {"team_id": 27, "full_name": "Portugal", "abbrev": "POR", "country": "Portugal", "is_national": 1, "primary_league_id": 5,
@@ -331,7 +352,7 @@ SOCCER_PLAYER_SEEDS: List[Dict[str, Any]] = [
         "first_name": "Cristiano",
         "last_name": "Ronaldo",
         "nationality": "Portugal",
-        "current_team_id": 1005,
+        "current_team_id": 2939,
         "current_team_name": "Al-Nassr",
         "position": "Attacker",
         "aliases": ["cristiano ronaldo", "ronaldo", "cr7", "cristiano"],
@@ -652,47 +673,229 @@ def upsert_soccer_aliases(aliases: List[Dict[str, Any]], db_path: Optional[Path]
     return count
 
 
+SOCCER_SYNC_COUNTRIES: List[str] = [
+    "Saudi-Arabia",
+    "England",
+    "Spain",
+    "Italy",
+    "Germany",
+    "France",
+    "Turkey",
+    "Nigeria",
+    "Portugal",
+    "USA",
+    "Argentina",
+    "Brazil",
+]
+
+_SECONDARY_SQUAD_RE = re.compile(
+    r"(?:^|\s)(w|women|u\d{2}|b|ii|iii|reserves|youth|stars)(?:\s|$)",
+    re.IGNORECASE,
+)
+
+
+def _norm_text(value: str) -> str:
+    """Lowercase, ASCII-fold, and collapse punctuation into single spaces."""
+    decomposed = unicodedata.normalize("NFKD", str(value or ""))
+    ascii_only = decomposed.encode("ascii", "ignore").decode("ascii").lower()
+    return re.sub(r"[^a-z0-9]+", " ", ascii_only).strip()
+
+
+def _is_secondary_squad(name: str) -> bool:
+    """Return True for women's, youth (U19/U21/etc.), reserve (B/II), or exhibition teams."""
+    return bool(_SECONDARY_SQUAD_RE.search(_norm_text(name)))
+
+
+def _match_live_league_in_db(session: Session, l_seed: Dict[str, Any]) -> Optional[_SoccerLeague]:
+    """Match a curated league entry against live rows in soccer_leagues."""
+    seed_country = _norm_text(l_seed.get("country") or "")
+    seed_names = {_norm_text(l_seed["name"])} | {_norm_text(a) for a in l_seed.get("aliases", []) if a}
+    seed_names.discard("")
+
+    rows = session.query(_SoccerLeague).all()
+    best_row: Optional[_SoccerLeague] = None
+    best_rank: Optional[tuple] = None
+
+    for row in rows:
+        row_country = _norm_text(row.country or "")
+        row_name = _norm_text(row.name or "")
+        country_match = (seed_country == row_country) or (seed_country == "world")
+        exact_name = row_name in seed_names
+        id_match = row.league_id == int(l_seed["league_id"])
+
+        if exact_name and seed_country == row_country:
+            rank = (0, 0 if id_match else 1, row.league_id)
+        elif exact_name and country_match:
+            rank = (1, 0 if id_match else 1, row.league_id)
+        elif id_match and (seed_country == row_country or seed_country == "world"):
+            # Only trust fallback ID if the name isn't clearly a different competition
+            if any(sn in row_name or row_name in sn for sn in seed_names):
+                rank = (2, 0, row.league_id)
+            else:
+                continue
+        else:
+            continue
+
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best_row = row
+
+    return best_row
+
+
+def _match_live_team_in_db(
+    session: Session,
+    full_name: str,
+    country: Optional[str] = None,
+    is_national: Optional[bool] = None,
+    abbrev: Optional[str] = None,
+    aliases: Optional[Sequence[str]] = None,
+    fallback_id: Optional[int] = None,
+) -> Optional[_SoccerTeam]:
+    """Match a curated team or player's club against live rows in soccer_teams."""
+    seed_name = _norm_text(full_name)
+    seed_country = _norm_text(country or "")
+    seed_abbrev = str(abbrev or "").strip().lower()
+    want_secondary = _is_secondary_squad(full_name)
+    alias_norms = {seed_name} | {_norm_text(a) for a in (aliases or []) if a}
+    alias_norms.discard("")
+
+    query = session.query(_SoccerTeam)
+    if is_national is not None:
+        query = query.filter(_SoccerTeam.is_national == int(bool(is_national)))
+    candidates = query.all()
+
+    best_row: Optional[_SoccerTeam] = None
+    best_rank: Optional[tuple] = None
+
+    for row in candidates:
+        row_country = _norm_text(row.country or "")
+        if seed_country and row_country and row_country != seed_country:
+            continue
+
+        row_name = _norm_text(row.full_name or "")
+        if not row_name:
+            continue
+
+        row_secondary = _is_secondary_squad(row.full_name or "")
+        if row_secondary and not want_secondary:
+            continue
+
+        row_abbrev = str(row.abbrev or "").strip().lower()
+        abbrev_bonus = 0 if (seed_abbrev and row_abbrev == seed_abbrev) else 1
+        has_abbrev = 0 if row_abbrev else 1
+        exact_country = 0 if (seed_country and row_country == seed_country) else 1
+
+        if row_name in alias_norms:
+            tier = 0
+        elif seed_name and (
+            row_name.startswith(f"{seed_name} ")
+            or any(" " in a and len(a) >= 6 and row_name.startswith(f"{a} ") for a in alias_norms)
+        ):
+            tier = 1
+        elif fallback_id is not None and row.team_id == int(fallback_id) and (not seed_country or row_country == seed_country):
+            tier = 2
+        elif seed_name and len(seed_name) >= 4 and seed_name in row_name:
+            tier = 3
+        else:
+            continue
+
+        rank = (tier, exact_country, abbrev_bonus, has_abbrev, len(row_name), row.team_id)
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best_row = row
+
+    return best_row
+
+
+def rebind_soccer_aliases(db_path: Optional[Path] = None) -> int:
+    """Bind curated league/team/player aliases and player club IDs to the live DB rows."""
+    engine = init_soccer_db(db_path)
+    alias_rows: List[Dict[str, Any]] = []
+
+    with Session(engine) as session:
+        # 1. Bind curated league aliases (and restore tier_points) against live soccer_leagues
+        for l_seed in SOCCER_LEAGUE_SEEDS:
+            live_league = _match_live_league_in_db(session, l_seed)
+            lid = live_league.league_id if live_league else int(l_seed["league_id"])
+            if live_league is not None and l_seed.get("tier_points") is not None:
+                live_league.tier_points = int(l_seed["tier_points"])
+            alias_rows.append({"entity_type": "league", "entity_id": lid, "alias": l_seed["name"].lower(), "alias_type": "canonical"})
+            if live_league and live_league.name:
+                alias_rows.append({"entity_type": "league", "entity_id": lid, "alias": live_league.name.lower(), "alias_type": "canonical"})
+            for a in l_seed.get("aliases", []):
+                alias_rows.append({"entity_type": "league", "entity_id": lid, "alias": a, "alias_type": "nickname"})
+
+        # 2. Bind curated team aliases (and backfill primary_league_id) against live soccer_teams
+        for t_seed in SOCCER_TEAM_SEEDS:
+            live_team = _match_live_team_in_db(
+                session,
+                full_name=t_seed["full_name"],
+                country=t_seed.get("country"),
+                is_national=bool(t_seed.get("is_national", False)),
+                abbrev=t_seed.get("abbrev"),
+                aliases=t_seed.get("aliases"),
+                fallback_id=t_seed.get("team_id"),
+            )
+            tid = live_team.team_id if live_team else int(t_seed["team_id"])
+            if live_team is not None and t_seed.get("primary_league_id") is not None:
+                live_team.primary_league_id = int(t_seed["primary_league_id"])
+
+            alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": t_seed["full_name"].lower(), "alias_type": "canonical"})
+            if live_team and live_team.full_name:
+                alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": live_team.full_name.lower(), "alias_type": "canonical"})
+            if t_seed.get("abbrev"):
+                alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": t_seed["abbrev"].lower(), "alias_type": "abbrev"})
+            if live_team and live_team.abbrev:
+                alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": live_team.abbrev.lower(), "alias_type": "abbrev"})
+            for a in t_seed.get("aliases", []):
+                alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": a, "alias_type": "nickname"})
+
+        # 3. Rebind player current_team_id to live soccer_teams rows by current_team_name
+        for p_row in session.query(_SoccerPlayer).all():
+            if p_row.current_team_name:
+                matched_club = _match_live_team_in_db(
+                    session,
+                    full_name=p_row.current_team_name,
+                    is_national=False,
+                    fallback_id=p_row.current_team_id,
+                )
+                if matched_club is not None:
+                    p_row.current_team_id = matched_club.team_id
+
+        for p_seed in SOCCER_PLAYER_SEEDS:
+            pid = p_seed["player_id"]
+            alias_rows.append({"entity_type": "player", "entity_id": pid, "alias": p_seed["full_name"].lower(), "alias_type": "canonical"})
+            if p_seed.get("last_name"):
+                alias_rows.append({"entity_type": "player", "entity_id": pid, "alias": p_seed["last_name"].lower(), "alias_type": "lastname"})
+            for a in p_seed.get("aliases", []):
+                alias_rows.append({"entity_type": "player", "entity_id": pid, "alias": a, "alias_type": "nickname"})
+
+        session.commit()
+
+    return upsert_soccer_aliases(alias_rows, db_path=db_path)
+
+
 def seed_soccer_db(db_path: Optional[Path] = None) -> int:
-    """Seed soccer leagues, teams, players, and aliases into SQLite."""
+    """Seed fallback soccer leagues, teams, players, and bind aliases in SQLite."""
     total = 0
     total += upsert_soccer_leagues(SOCCER_LEAGUE_SEEDS, db_path=db_path)
     total += upsert_soccer_teams(SOCCER_TEAM_SEEDS, db_path=db_path)
     total += upsert_soccer_players(SOCCER_PLAYER_SEEDS, db_path=db_path)
-
-    alias_rows: List[Dict[str, Any]] = []
-    for l_seed in SOCCER_LEAGUE_SEEDS:
-        lid = l_seed["league_id"]
-        alias_rows.append({"entity_type": "league", "entity_id": lid, "alias": l_seed["name"].lower(), "alias_type": "canonical"})
-        for a in l_seed.get("aliases", []):
-            alias_rows.append({"entity_type": "league", "entity_id": lid, "alias": a, "alias_type": "nickname"})
-
-    for t_seed in SOCCER_TEAM_SEEDS:
-        tid = t_seed["team_id"]
-        alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": t_seed["full_name"].lower(), "alias_type": "canonical"})
-        if t_seed.get("abbrev"):
-            alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": t_seed["abbrev"].lower(), "alias_type": "abbrev"})
-        for a in t_seed.get("aliases", []):
-            alias_rows.append({"entity_type": "team", "entity_id": tid, "alias": a, "alias_type": "nickname"})
-
-    for p_seed in SOCCER_PLAYER_SEEDS:
-        pid = p_seed["player_id"]
-        alias_rows.append({"entity_type": "player", "entity_id": pid, "alias": p_seed["full_name"].lower(), "alias_type": "canonical"})
-        if p_seed.get("last_name"):
-            alias_rows.append({"entity_type": "player", "entity_id": pid, "alias": p_seed["last_name"].lower(), "alias_type": "lastname"})
-        for a in p_seed.get("aliases", []):
-            alias_rows.append({"entity_type": "player", "entity_id": pid, "alias": a, "alias_type": "nickname"})
-
-    total += upsert_soccer_aliases(alias_rows, db_path=db_path)
+    total += rebind_soccer_aliases(db_path=db_path)
     return total
 
 
 def sync_soccer_leagues_from_api(db_path: Optional[Path] = None, api_key: Optional[str] = None) -> int:
     """Sync all active international leagues from API-Football (1 HTTP request) if key is available."""
-    # Always ensure curated seeds are present first
-    seeded = seed_soccer_db(db_path=db_path)
     key = api_key or _get_api_key()
     if not key:
-        return seeded
+        return seed_soccer_db(db_path=db_path)
+
+    engine = init_soccer_db(db_path)
+    with Session(engine) as session:
+        if session.query(_SoccerTeam).count() == 0 or session.query(_SoccerPlayer).count() == 0:
+            seed_soccer_db(db_path=db_path)
 
     try:
         resp = requests.get(
@@ -704,7 +907,7 @@ def sync_soccer_leagues_from_api(db_path: Optional[Path] = None, api_key: Option
         resp.raise_for_status()
         payload = resp.json().get("response", [])
         if not payload:
-            return seeded
+            return seed_soccer_db(db_path=db_path)
 
         leagues_to_upsert: List[Dict[str, Any]] = []
         for entry in payload:
@@ -724,10 +927,118 @@ def sync_soccer_leagues_from_api(db_path: Optional[Path] = None, api_key: Option
                 "current_season": int(curr_season or 2026),
             })
 
-        return upsert_soccer_leagues(leagues_to_upsert, db_path=db_path)
+        synced = upsert_soccer_leagues(leagues_to_upsert, db_path=db_path)
+        rebind_soccer_aliases(db_path=db_path)
+        return synced
     except Exception as exc:
         logger.warning("API-Football league sync skipped/failed (using seeded catalog): %s", exc)
-        return seeded
+        return seed_soccer_db(db_path=db_path)
+
+
+def sync_soccer_teams_from_api(
+    db_path: Optional[Path] = None,
+    api_key: Optional[str] = None,
+    countries: Optional[Sequence[str]] = None,
+    rate_limit_wait: float = 62.0,
+) -> int:
+    """Sync live club & national team IDs from API-Football by country and rebind aliases.
+
+    Uses ``GET /teams?country=<country>`` (no season restriction on the API-Football
+    Free plan). For each country successfully synced from the API, any stale rows in
+    ``soccer_teams`` for that country whose ``team_id`` is not in the live response
+    are pruned, and all curated aliases and player club IDs are rebound to the live
+    DB rows. Automatically pauses once on HTTP 429 to respect the Free-plan 10 req/min
+    burst limit.
+    """
+    engine = init_soccer_db(db_path)
+    with Session(engine) as session:
+        if session.query(_SoccerPlayer).count() == 0:
+            seed_soccer_db(db_path=db_path)
+
+    key = api_key or _get_api_key()
+    if not key:
+        return seed_soccer_db(db_path=db_path)
+
+    target_countries = list(countries) if countries is not None else list(SOCCER_SYNC_COUNTRIES)
+    total_synced = 0
+    any_country_succeeded = False
+
+    for country in target_countries:
+        try:
+            resp = requests.get(
+                f"{API_FOOTBALL_BASE_URL}/teams",
+                params={"country": country},
+                headers={"x-apisports-key": key},
+                timeout=15,
+            )
+            if resp.status_code == 429 and rate_limit_wait > 0:
+                logger.info(
+                    "API-Football rate limit hit on country=%r; waiting %.0fs before retrying",
+                    country,
+                    rate_limit_wait,
+                )
+                time.sleep(rate_limit_wait)
+                resp = requests.get(
+                    f"{API_FOOTBALL_BASE_URL}/teams",
+                    params={"country": country},
+                    headers={"x-apisports-key": key},
+                    timeout=15,
+                )
+            resp.raise_for_status()
+            payload = resp.json().get("response", [])
+            if not payload:
+                continue
+
+            live_teams: List[Dict[str, Any]] = []
+            live_ids: set[int] = set()
+            for entry in payload:
+                tm = entry.get("team", {})
+                tid = tm.get("id")
+                name = tm.get("name")
+                if not tid or not name:
+                    continue
+                tid_int = int(tid)
+                live_ids.add(tid_int)
+                live_teams.append({
+                    "team_id": tid_int,
+                    "full_name": str(name),
+                    "abbrev": str(tm.get("code") or ""),
+                    "country": str(tm.get("country") or country),
+                    "is_national": bool(tm.get("national", False)),
+                    "primary_league_id": None,
+                })
+
+            if not live_teams:
+                continue
+
+            total_synced += upsert_soccer_teams(live_teams, db_path=db_path)
+            any_country_succeeded = True
+
+            # Prune stale/incorrect seed rows for this country that don't exist in live API data
+            with Session(engine) as session:
+                stale_rows = (
+                    session.query(_SoccerTeam)
+                    .filter(text("LOWER(country) = :c"))
+                    .params(c=country.strip().lower())
+                    .all()
+                )
+                pruned = 0
+                for row in stale_rows:
+                    if row.team_id not in live_ids:
+                        session.delete(row)
+                        pruned += 1
+                if pruned:
+                    logger.info("Pruned %d stale soccer_teams rows for %s", pruned, country)
+                session.commit()
+        except Exception as exc:
+            logger.warning("API-Football team sync failed for country=%r: %s", country, exc)
+
+    if any_country_succeeded:
+        rebind_soccer_aliases(db_path=db_path)
+        return total_synced
+
+    logger.warning("API-Football team sync fetched 0 countries; falling back to curated seeds")
+    return seed_soccer_db(db_path=db_path)
 
 
 # ---------------------------------------------------------------------------
@@ -902,24 +1213,45 @@ def resolve_soccer_team(
             if row:
                 return _team_to_dict(row)
 
-        # 3. Direct name or abbrev match
-        row = (
+        # 3. Direct name or abbrev match (prefer exact full_name, then senior/primary squads)
+        direct_rows = (
             session.query(_SoccerTeam)
             .filter(text("LOWER(full_name) = :q OR LOWER(abbrev) = :q"))
             .params(q=q)
-            .first()
+            .all()
         )
-        if row:
-            return _team_to_dict(row)
+        if direct_rows:
+            want_secondary = _is_secondary_squad(q)
+            direct_rows.sort(
+                key=lambda r: (
+                    0 if (r.full_name or "").strip().lower() == q else 1,
+                    0 if (_is_secondary_squad(r.full_name or "") == want_secondary) else 1,
+                    0 if r.primary_league_id is not None else 1,
+                    r.team_id,
+                )
+            )
+            return _team_to_dict(direct_rows[0])
 
-        # 4. Substring match
-        row = (
+        # 4. Substring match (rank senior/major-league clubs ahead of youth/women/reserve squads)
+        sub_rows = (
             session.query(_SoccerTeam)
             .filter(_SoccerTeam.full_name.ilike(f"%{q}%"))
-            .first()
+            .all()
         )
-        if row:
-            return _team_to_dict(row)
+        if sub_rows:
+            want_secondary = _is_secondary_squad(q)
+            q_norm = _norm_text(q)
+            sub_rows.sort(
+                key=lambda r: (
+                    0 if (_is_secondary_squad(r.full_name or "") == want_secondary) else 1,
+                    0 if _norm_text(r.full_name or "").startswith(q_norm) else 1,
+                    0 if r.primary_league_id is not None else 1,
+                    0 if (r.abbrev or "").strip() else 1,
+                    len(r.full_name or ""),
+                    r.team_id,
+                )
+            )
+            return _team_to_dict(sub_rows[0])
 
     # 5. Ad-hoc API search fallback on cache miss
     if allow_api_fallback and len(str(query).strip()) >= 3:

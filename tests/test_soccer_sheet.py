@@ -100,7 +100,7 @@ class TestFactoryAndRunner:
         order = ScreamsheetOrder(
             output=OutputOrderOptions(directory=out_dir),
             soccer=SoccerOrderOptions(
-                favorite_teams=[TeamEntry(id=1005, name="Al-Nassr")],
+                favorite_teams=[TeamEntry(id=2939, name="Al-Nassr")],
             ),
         )
         res = run_order(order, today=sample_date)
@@ -135,7 +135,7 @@ class TestConfigurableSoccerAndDB:
         # Teams
         enyimba = resolve_soccer_team("Peoples Elephant", db_path=db_file, allow_api_fallback=False)
         assert enyimba is not None
-        assert enyimba["team_id"] == 5203
+        assert enyimba["team_id"] == 5177
         assert enyimba["full_name"] == "Enyimba"
 
         nigeria = resolve_soccer_team("Super Eagles", db_path=db_file, allow_api_fallback=False)
@@ -211,4 +211,131 @@ class TestConfigurableSoccerAndDB:
         assert spot["label"] == "MAN OF THE MATCH"
         assert spot["player_name"] == "B. Saka"
         assert spot["goals"] == 1
+
+    def test_sync_soccer_teams_from_api_prunes_stale_ids_and_rebinds_aliases(self, tmp_path):
+        from unittest.mock import MagicMock
+
+        from screamsheet.db import (
+            resolve_soccer_player,
+            resolve_soccer_team,
+            seed_soccer_db,
+            sync_soccer_teams_from_api,
+            upsert_soccer_aliases,
+            upsert_soccer_players,
+            upsert_soccer_teams,
+        )
+
+        db_file = tmp_path / "live_sync_test.db"
+        seed_soccer_db(db_path=db_file)
+
+        # Simulate a stale DB poisoned with the old wrong Saudi IDs (1005/1007/1003)
+        upsert_soccer_teams(
+            [
+                {"team_id": 1005, "full_name": "Al-Nassr", "abbrev": "ALN", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307},
+                {"team_id": 1007, "full_name": "Al-Hilal", "abbrev": "HIL", "country": "Saudi-Arabia", "is_national": 0, "primary_league_id": 307},
+            ],
+            db_path=db_file,
+        )
+        upsert_soccer_aliases(
+            [
+                {"entity_type": "team", "entity_id": 1005, "alias": "al-nassr", "alias_type": "canonical"},
+                {"entity_type": "team", "entity_id": 1005, "alias": "nassr", "alias_type": "nickname"},
+            ],
+            db_path=db_file,
+        )
+        upsert_soccer_players(
+            [{"player_id": 874, "full_name": "Cristiano Ronaldo", "current_team_id": 1005, "current_team_name": "Al-Nassr"}],
+            db_path=db_file,
+        )
+
+        mock_resp = MagicMock()
+        mock_resp.raise_for_status.return_value = None
+        mock_resp.json.return_value = {
+            "response": [
+                {"team": {"id": 2939, "name": "Al-Nassr", "code": "NAS", "country": "Saudi-Arabia", "national": False}},
+                {"team": {"id": 2932, "name": "Al-Hilal Saudi FC", "code": "HIL", "country": "Saudi-Arabia", "national": False}},
+                {"team": {"id": 2938, "name": "Al-Ittihad FC", "code": "ITT", "country": "Saudi-Arabia", "national": False}},
+                {"team": {"id": 24884, "name": "Al Nassr W", "code": None, "country": "Saudi-Arabia", "national": False}},
+            ]
+        }
+
+        with patch("screamsheet.db.soccer_db.requests.get", return_value=mock_resp):
+            synced = sync_soccer_teams_from_api(
+                db_path=db_file,
+                api_key="test-key",
+                countries=["Saudi-Arabia"],
+            )
+
+        assert synced == 4
+        # Stale ID 1005 is pruned and aliases point to live ID 2939 (not Al Nassr W)
+        assert resolve_soccer_team(1005, db_path=db_file, allow_api_fallback=False) is None
+        nassr = resolve_soccer_team("Al-Nassr", db_path=db_file, allow_api_fallback=False)
+        assert nassr is not None
+        assert nassr["team_id"] == 2939
+        assert nassr["primary_league_id"] == 307
+
+        nassr_nick = resolve_soccer_team("nassr", db_path=db_file, allow_api_fallback=False)
+        assert nassr_nick is not None
+        assert nassr_nick["team_id"] == 2939
+
+        hilal = resolve_soccer_team("Al-Hilal", db_path=db_file, allow_api_fallback=False)
+        assert hilal is not None
+        assert hilal["team_id"] == 2932
+
+        # Cristiano Ronaldo's current_team_id is automatically rebound to 2939
+        cr7 = resolve_soccer_player("CR7", db_path=db_file, allow_api_fallback=False)
+        assert cr7 is not None
+        assert cr7["current_team_id"] == 2939
+
+    def test_box_score_selects_al_nassr_and_renders_markdown_with_fixture_id(self, sample_date):
+        from screamsheet.providers.soccer_provider import AL_NASSR_TEAM_ID, SoccerDataProvider
+
+        assert AL_NASSR_TEAM_ID == 2939
+
+        provider = SoccerDataProvider(api_key="")
+        live_like_scores = [
+            {
+                "fixture_id": 5001,
+                "date": "2026-11-01",
+                "league_id": 2,
+                "league_name": "UEFA Champions League",
+                "home_id": 541,
+                "home_team": "Real Madrid",
+                "away_id": 529,
+                "away_team": "Barcelona",
+                "home_score": 4,
+                "away_score": 3,
+                "status": "Match Finished",
+                "status_short": "FT",
+            },
+            {
+                "fixture_id": 5002,
+                "date": "2026-11-01",
+                "league_id": 307,
+                "league_name": "Saudi Pro League",
+                "home_id": 2939,
+                "home_team": "Al-Nassr",
+                "away_id": 2932,
+                "away_team": "Al-Hilal Saudi FC",
+                "home_score": 2,
+                "away_score": 1,
+                "status": "Match Finished",
+                "status_short": "FT",
+            },
+        ]
+
+        # Even if a subscriber still has an outdated numeric ID with name "Al-Nassr", name fallback catches it
+        comp = SoccerBoxScoreComponent(
+            date=sample_date,
+            provider=provider,
+            favorite_teams=[(1005, "Al-Nassr")],
+        )
+        with patch.object(provider, "get_game_scores", return_value=live_like_scores):
+            comp.fetch_data()
+        assert comp.fixture_id == 5002
+
+        md = comp.render_markdown()
+        assert "Al-Nassr" in md
+        assert "Game Recap" in md
+        assert "Home 0" not in md
 

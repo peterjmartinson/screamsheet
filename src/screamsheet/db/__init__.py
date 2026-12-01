@@ -103,11 +103,13 @@ from .team_lookup_db import (
 )
 from .soccer_db import (
     init_soccer_db,
+    rebind_soccer_aliases,
     resolve_soccer_league,
     resolve_soccer_player,
     resolve_soccer_team,
     seed_soccer_db,
     sync_soccer_leagues_from_api,
+    sync_soccer_teams_from_api,
     upsert_soccer_aliases,
     upsert_soccer_leagues,
     upsert_soccer_players,
@@ -178,7 +180,9 @@ __all__ = [
     # International soccer catalog & alias DB
     "init_soccer_db",
     "seed_soccer_db",
+    "rebind_soccer_aliases",
     "sync_soccer_leagues_from_api",
+    "sync_soccer_teams_from_api",
     "resolve_soccer_league",
     "resolve_soccer_team",
     "resolve_soccer_player",

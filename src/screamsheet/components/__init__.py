@@ -61,7 +61,14 @@ from .standings import (
     StandingsComponent,
     WorldCupStandingsComponent,
 )
-from .tv_schedule import NFLTVScheduleComponent, TVScheduleComponent
+from .tv_schedule import (
+    MLBTVScheduleComponent,
+    MLSTVScheduleComponent,
+    NBATVScheduleComponent,
+    NFLTVScheduleComponent,
+    NHLTVScheduleComponent,
+    TVScheduleComponent,
+)
 from .weather import WeatherComponent
 
 __all__ = [
@@ -99,6 +106,10 @@ __all__ = [
     "MLBAllStarGameSummaryComponent",
     "TVScheduleComponent",
     "NFLTVScheduleComponent",
+    "MLBTVScheduleComponent",
+    "NHLTVScheduleComponent",
+    "NBATVScheduleComponent",
+    "MLSTVScheduleComponent",
     "NFLInjuriesComponent",
     "HomeRunDerbyComponent",
     "WeatherComponent",

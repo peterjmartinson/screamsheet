@@ -1,6 +1,7 @@
 """Base NewsStoryComponent with screamsheet-level deduplication and 2-column page overflow."""
 from __future__ import annotations
 
+import html
 import logging
 import os
 import re
@@ -126,6 +127,10 @@ class NewsStoryComponent(ScreamsheetComponent):
         summarizer_class: Any = None,
         schedule_items: Optional[List[str]] = None,
         schedule_title: str = "Today's Broadcasts",
+        schedule_provider: Optional[DataProvider] = None,
+        schedule_date: Optional[datetime] = None,
+        schedule_favorite_teams: Optional[List[Any]] = None,
+        schedule_include_all: bool = False,
         seen_story_keys: Optional[Set[str]] = None,
         date: Optional[datetime] = None,
         **kwargs: Any,
@@ -133,8 +138,12 @@ class NewsStoryComponent(ScreamsheetComponent):
         self.max_articles = max_articles if max_articles is not None else 4
         self.start_index = start_index
         self._summarizer_class = summarizer_class
-        self.schedule_items = schedule_items or []
+        self.schedule_items = list(schedule_items) if schedule_items else []
         self.schedule_title = schedule_title
+        self.schedule_provider = schedule_provider
+        self.schedule_date = schedule_date
+        self.schedule_favorite_teams = list(schedule_favorite_teams) if schedule_favorite_teams else []
+        self.schedule_include_all = bool(schedule_include_all)
         self.seen_story_keys: Optional[Set[str]] = seen_story_keys
         super().__init__(
             title=title,
@@ -194,8 +203,33 @@ class NewsStoryComponent(ScreamsheetComponent):
                 break
         return selected
 
+    def _resolve_lazy_schedule(self) -> None:
+        """Lazily fetch and format today's TV broadcast schedule when a schedule_provider is configured."""
+        if (
+            self.schedule_items
+            or self.schedule_provider is None
+            or not hasattr(self.schedule_provider, "get_day_schedule")
+        ):
+            return
+        try:
+            from ..tv_schedule.base import filter_and_format_schedule
+
+            target_date = self.schedule_date or self.date
+            raw_games = self.schedule_provider.get_day_schedule(target_date)
+            favs = self.schedule_favorite_teams or getattr(self, "favorite_teams", None)
+            self.schedule_items = filter_and_format_schedule(
+                raw_games,
+                favorite_teams=favs,
+                include_all_games=self.schedule_include_all,
+            )
+            if len(self.schedule_items) == 1 and self.schedule_title == "Today's Broadcasts":
+                self.schedule_title = "Tonight's Broadcast"
+        except Exception as e:
+            logger.warning("Failed to fetch broadcast schedule for '%s': %s", self.title, e)
+
     def fetch_data(self) -> None:
         """Fetch articles from the provider, deduplicate, and generate LLM summaries."""
+        self._resolve_lazy_schedule()
         if self.provider is None:
             self.data = []
             return
@@ -449,7 +483,12 @@ class NewsStoryComponent(ScreamsheetComponent):
                 spaceAfter=2,
             )
             for item in schedule_items:
-                schedule_elements.append(Paragraph(item, item_style))
+                safe_item = re.sub(
+                    r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)",
+                    "&amp;",
+                    str(item),
+                )
+                schedule_elements.append(Paragraph(safe_item, item_style))
 
             if len(left_column) > len(right_column):
                 right_column.extend(schedule_elements)
@@ -473,16 +512,22 @@ class NewsStoryComponent(ScreamsheetComponent):
         elements.append(news_table)
         return elements
 
+    def has_content(self) -> bool:
+        """Return True if either news articles or broadcast schedule items exist."""
+        if self.data is None:
+            self.fetch_data()
+        return bool(self.data or self.schedule_items)
+
     def render(
         self,
         styles: Optional[Any] = None,
         max_width: Optional[float] = None,
     ) -> List[Any]:
         """Render the news articles component."""
-        if not self.data:
+        if self.data is None:
             self.fetch_data()
 
-        if not self.data:
+        if not self.data and not self.schedule_items:
             return []
 
         return self._render_articles_two_column(
@@ -521,7 +566,7 @@ class NewsStoryComponent(ScreamsheetComponent):
         if schedule_items:
             sched_lines = [f"### {schedule_title}\n"]
             for item in schedule_items:
-                clean_item = item.replace("<b>", "**").replace("</b>", "**")
+                clean_item = html.unescape(item.replace("<b>", "**").replace("</b>", "**"))
                 sched_lines.append(f"- {clean_item}")
             lines.append("\n".join(sched_lines))
 
@@ -529,7 +574,7 @@ class NewsStoryComponent(ScreamsheetComponent):
 
     def render_markdown(self) -> str:
         """Render news articles sequentially in single-column Markdown."""
-        if not self.data:
+        if self.data is None:
             self.fetch_data()
 
         if not self.data and not self.schedule_items:

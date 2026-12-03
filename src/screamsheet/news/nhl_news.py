@@ -7,6 +7,7 @@ from ..base import Section
 from ..components.news import NHLNewsComponent
 from ..components.weather import WeatherComponent
 from ..providers.nhl_news_rss_provider import NHLNewsRssProvider
+from ..providers.nhl_provider import NHLDataProvider
 
 
 class NHLNewsScreamsheet(NewsScreamsheet):
@@ -74,6 +75,9 @@ class NHLNewsScreamsheet(NewsScreamsheet):
             provider=self.provider,
             max_articles=2,
             start_index=2,
+            schedule_provider=NHLDataProvider(),
+            schedule_date=self.date,
+            schedule_favorite_teams=self.favorite_teams,
         )
         back_section.page_slot = "back"
         sections.append(back_section)

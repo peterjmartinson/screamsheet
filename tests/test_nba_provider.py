@@ -520,6 +520,7 @@ class TestNBARetries:
             date=datetime(2026, 5, 3),
         )
         with patch.object(sheet.provider, "get_game_scores", return_value=[]), \
+             patch.object(sheet.provider, "get_day_schedule", return_value=[]), \
              patch.object(sheet.provider, "get_standings", return_value=pd.DataFrame()), \
              patch.object(sheet.provider, "has_game", return_value=False), \
              patch.object(sheet.provider, "get_all_teams_for_date", return_value=[]):

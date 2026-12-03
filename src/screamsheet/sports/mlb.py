@@ -54,11 +54,14 @@ class MLBScreamsheet(SportsScreamsheet):
         return MLBDataProvider()
 
     def create_game_scores_component(self) -> MLBGameScoresComponent:
-        """Create MLB game scores component."""
+        """Create MLB game scores component (with today's TV broadcasts)."""
         return MLBGameScoresComponent(
             title="MLB Game Scores",
             provider=self.provider,
             date=self.date,
+            display_date=self.display_date,
+            favorite_teams=self.favorite_teams,
+            include_upcoming_schedule=True,
         )
 
     def create_standings_component(self) -> MLBStandingsComponent:

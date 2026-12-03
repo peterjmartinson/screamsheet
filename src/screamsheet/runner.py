@@ -506,8 +506,12 @@ def _build_component_from_spec(
     elif sport:
         if "game_scores" in comp_type or "box_score" in comp_type:
             kwargs.setdefault("date", today - timedelta(days=1))
+            if "game_scores" in comp_type:
+                kwargs.setdefault("display_date", today)
         else:
             kwargs.setdefault("date", today)
+            if "tv_schedule" in comp_type:
+                kwargs.setdefault("display_date", today)
         if "box_score" in comp_type:
             kwargs.setdefault("mad_fan", spec.mad_fan)
         if spec.teams:

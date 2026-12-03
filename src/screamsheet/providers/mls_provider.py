@@ -5,6 +5,7 @@ import logging
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -209,6 +210,123 @@ class MLSDataProvider(SportsDataProvider):
             })
 
         self._scores_cache[date_str] = games
+        return games
+
+    def get_day_schedule(self, date: Optional[datetime] = None) -> List[Dict[str, Any]]:
+        """Get MLS matches and TV/streaming broadcast info scheduled for a calendar date (ET)."""
+        et_tz = ZoneInfo("America/New_York")
+        dt = date or datetime.now(et_tz)
+        target_date_et = dt.date() if isinstance(dt, datetime) else dt
+        date_param = target_date_et.strftime("%Y%m%d")
+
+        url = f"{self.SCOREBOARD_URL}?dates={date_param}"
+        try:
+            data = _call_espn_endpoint(url, timeout=self._request_timeout)
+        except Exception as e:
+            logger.warning("Error fetching MLS day schedule for %s: %s", date_param, e)
+            return []
+
+        def _append_unique(lst: List[str], item: str) -> None:
+            if item and item not in lst:
+                lst.append(item)
+
+        games: List[Dict[str, Any]] = []
+        for ev in data.get("events", []):
+            comps = ev.get("competitions", [])
+            if not comps:
+                continue
+            comp = comps[0]
+            competitors = comp.get("competitors", [])
+            home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
+            away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
+            if not home_c or not away_c:
+                continue
+
+            h_team = home_c.get("team", {})
+            a_team = away_c.get("team", {})
+            home_team = str(h_team.get("displayName", "Home"))
+            away_team = str(a_team.get("displayName", "Away"))
+            home_team_id = self._safe_int(h_team.get("id")) or None
+            away_team_id = self._safe_int(a_team.get("id")) or None
+
+            raw_date = str(ev.get("date", ""))
+            time_et = ""
+            game_date_et = None
+            sort_ts = ""
+            if raw_date:
+                try:
+                    parsed_dt = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+                    dt_et = parsed_dt.astimezone(et_tz)
+                    time_et = dt_et.strftime("%-I:%M%p").lower() + " ET"
+                    game_date_et = dt_et.date()
+                    sort_ts = dt_et.isoformat()
+                except Exception:
+                    time_et = ""
+                    game_date_et = None
+
+            if game_date_et is not None and game_date_et != target_date_et:
+                continue
+
+            linear_national: List[str] = []
+            streaming_pass: List[str] = []
+
+            for b in comp.get("broadcasts", []):
+                if not isinstance(b, dict):
+                    continue
+                for n in b.get("names", []):
+                    name = str(n).strip()
+                    if not name:
+                        continue
+                    if "mls season pass" in name.lower():
+                        _append_unique(streaming_pass, name)
+                    else:
+                        _append_unique(linear_national, name)
+
+            if not (linear_national or streaming_pass):
+                for gb in comp.get("geoBroadcasts", []):
+                    if not isinstance(gb, dict):
+                        continue
+                    media_name = str(gb.get("media", {}).get("shortName", "")).strip()
+                    if not media_name:
+                        continue
+                    if "mls season pass" in media_name.lower():
+                        _append_unique(streaming_pass, media_name)
+                    else:
+                        _append_unique(linear_national, media_name)
+
+            broadcast_names: List[str] = []
+            for n in linear_national + streaming_pass:
+                _append_unique(broadcast_names, n)
+
+            broadcast_str = ", ".join(broadcast_names)
+            if time_et and broadcast_str:
+                schedule_line = f"{away_team} @ {home_team}: {time_et} ({broadcast_str})"
+            elif time_et:
+                schedule_line = f"{away_team} @ {home_team}: {time_et}"
+            else:
+                schedule_line = f"{away_team} @ {home_team}"
+
+            games.append({
+                "game_id": str(ev.get("id", "")),
+                "game_date": raw_date,
+                "game_date_et": game_date_et or target_date_et,
+                "time_et": time_et,
+                "away_team": away_team,
+                "home_team": home_team,
+                "away_team_id": away_team_id,
+                "home_team_id": home_team_id,
+                "broadcasts": broadcast_names,
+                "broadcast": broadcast_str,
+                "national_broadcasts": linear_national,
+                "local_broadcasts": {"home": [], "away": []},
+                "is_national": bool(linear_national),
+                "schedule_line": schedule_line,
+                "_sort_ts": sort_ts,
+            })
+
+        games.sort(key=lambda g: (g.get("_sort_ts", ""), g.get("away_team", ""), g.get("home_team", "")))
+        for g in games:
+            g.pop("_sort_ts", None)
         return games
 
     def get_standings(self) -> pd.DataFrame:

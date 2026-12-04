@@ -1,12 +1,16 @@
 """NHL data provider for fetching NHL game data."""
 import json
+import logging
 import requests
 import pandas as pd
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional, List, Dict, Tuple
+from zoneinfo import ZoneInfo
 
 from ..base import SportsDataProvider
+
+logger = logging.getLogger(__name__)
 
 
 class NHLDataProvider(SportsDataProvider):
@@ -118,6 +122,138 @@ class NHLDataProvider(SportsDataProvider):
                 }
                 games.append(game_info)
         
+        return games
+
+    def get_day_schedule(self, date: Optional[datetime] = None) -> List[Dict[str, Any]]:
+        """Get NHL games and TV broadcast info scheduled for a calendar date (ET)."""
+        et_tz = ZoneInfo("America/New_York")
+        dt = date or datetime.now(et_tz)
+        target_date_et = dt.date() if isinstance(dt, datetime) else dt
+        game_date_str = target_date_et.strftime("%Y-%m-%d")
+
+        url = f"{self.base_url}/schedule/{game_date_str}"
+        try:
+            response = requests.get(url, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+        except requests.exceptions.RequestException as e:
+            logger.warning("Error fetching NHL day schedule for %s: %s", game_date_str, e)
+            return []
+
+        games_for_the_day: List[Dict[str, Any]] = []
+        game_weeks = data.get("gameWeek", [])
+        for day in game_weeks:
+            if day.get("date") == game_date_str:
+                games_for_the_day = day.get("games", [])
+                break
+        else:
+            if game_weeks and "date" not in game_weeks[0]:
+                games_for_the_day = game_weeks[0].get("games", [])
+
+        def _append_unique(lst: List[str], item: str) -> None:
+            if item and item not in lst:
+                lst.append(item)
+
+        games: List[Dict[str, Any]] = []
+        for game in games_for_the_day:
+            away_obj = game.get("awayTeam", {})
+            home_obj = game.get("homeTeam", {})
+            away_place = away_obj.get("placeName", {}).get("default", "")
+            away_common = away_obj.get("commonName", {}).get("default", "")
+            home_place = home_obj.get("placeName", {}).get("default", "")
+            home_common = home_obj.get("commonName", {}).get("default", "")
+            away_team_name = f"{away_place} {away_common}".strip() or away_obj.get("abbrev", "Away Team")
+            home_team_name = f"{home_place} {home_common}".strip() or home_obj.get("abbrev", "Home Team")
+            away_team_id = away_obj.get("id")
+            home_team_id = home_obj.get("id")
+
+            raw_start = str(game.get("startTimeUTC", ""))
+            time_et = ""
+            game_date_et = target_date_et
+            sort_ts = ""
+            if raw_start:
+                try:
+                    parsed_dt = datetime.fromisoformat(raw_start.replace("Z", "+00:00"))
+                    dt_et = parsed_dt.astimezone(et_tz)
+                    time_et = dt_et.strftime("%-I:%M%p").lower() + " ET"
+                    game_date_et = dt_et.date()
+                    sort_ts = dt_et.isoformat()
+                except Exception:
+                    time_et = ""
+
+            tv_list = [b for b in game.get("tvBroadcasts", []) if isinstance(b, dict)]
+            national_us: List[str] = []
+            home_us: List[str] = []
+            away_us: List[str] = []
+            home_other: List[str] = []
+            away_other: List[str] = []
+            other_all: List[str] = []
+
+            for b in tv_list:
+                net = str(b.get("network", "")).strip()
+                if not net:
+                    continue
+                market = str(b.get("market", "")).upper()
+                country = str(b.get("countryCode", "")).upper()
+                is_us = country == "US" or not country
+
+                if market == "N":
+                    if is_us:
+                        _append_unique(national_us, net)
+                    else:
+                        _append_unique(other_all, net)
+                elif market == "H":
+                    if is_us:
+                        _append_unique(home_us, net)
+                    else:
+                        _append_unique(home_other, net)
+                elif market == "A":
+                    if is_us:
+                        _append_unique(away_us, net)
+                    else:
+                        _append_unique(away_other, net)
+                else:
+                    _append_unique(other_all, net)
+
+            local_home = home_us if home_us else home_other
+            local_away = away_us if away_us else away_other
+
+            broadcast_names: List[str] = []
+            for n in national_us + local_home + local_away:
+                _append_unique(broadcast_names, n)
+            if not broadcast_names:
+                for n in other_all:
+                    _append_unique(broadcast_names, n)
+
+            broadcast_str = ", ".join(broadcast_names)
+            if time_et and broadcast_str:
+                schedule_line = f"{away_team_name} @ {home_team_name}: {time_et} ({broadcast_str})"
+            elif time_et:
+                schedule_line = f"{away_team_name} @ {home_team_name}: {time_et}"
+            else:
+                schedule_line = f"{away_team_name} @ {home_team_name}"
+
+            games.append({
+                "game_id": str(game.get("id", "")),
+                "game_date": raw_start,
+                "game_date_et": game_date_et,
+                "time_et": time_et,
+                "away_team": away_team_name,
+                "home_team": home_team_name,
+                "away_team_id": int(away_team_id) if away_team_id is not None else None,
+                "home_team_id": int(home_team_id) if home_team_id is not None else None,
+                "broadcasts": broadcast_names,
+                "broadcast": broadcast_str,
+                "national_broadcasts": national_us,
+                "local_broadcasts": {"home": local_home, "away": local_away},
+                "is_national": bool(national_us),
+                "schedule_line": schedule_line,
+                "_sort_ts": sort_ts,
+            })
+
+        games.sort(key=lambda g: (g.get("_sort_ts", ""), g.get("away_team", ""), g.get("home_team", "")))
+        for g in games:
+            g.pop("_sort_ts", None)
         return games
     
     def get_standings(self) -> pd.DataFrame:

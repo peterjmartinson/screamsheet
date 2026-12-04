@@ -54,11 +54,14 @@ class NHLScreamsheet(SportsScreamsheet):
         return NHLDataProvider()
 
     def create_game_scores_component(self) -> NHLGameScoresComponent:
-        """Create NHL game scores component."""
+        """Create NHL game scores component (with today's TV broadcasts)."""
         return NHLGameScoresComponent(
             title="NHL Game Scores",
             provider=self.provider,
             date=self.date,
+            display_date=self.display_date,
+            favorite_teams=self.favorite_teams,
+            include_upcoming_schedule=True,
         )
 
     def create_standings_component(self) -> NHLStandingsComponent:

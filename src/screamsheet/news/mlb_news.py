@@ -7,6 +7,7 @@ from ..base import Section
 from ..components.news import MLBNewsComponent
 from ..components.weather import WeatherComponent
 from ..providers.mlb_news_rss_provider import MLBNewsRssProvider
+from ..providers.mlb_provider import MLBDataProvider
 
 
 class MLBNewsScreamsheet(NewsScreamsheet):
@@ -74,6 +75,9 @@ class MLBNewsScreamsheet(NewsScreamsheet):
             provider=self.provider,
             max_articles=2,
             start_index=2,
+            schedule_provider=MLBDataProvider(),
+            schedule_date=self.date,
+            schedule_favorite_teams=self.favorite_teams,
         )
         back_section.page_slot = "back"
         sections.append(back_section)

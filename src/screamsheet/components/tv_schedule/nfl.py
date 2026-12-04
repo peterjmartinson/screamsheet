@@ -15,6 +15,7 @@ class NFLTVScheduleComponent(TVScheduleComponent):
     """Self-contained NFL TV broadcast schedule component."""
 
     component_type = "nfl_tv_schedule"
+    default_include_all_games = True
 
     def __init__(
         self,
@@ -24,6 +25,7 @@ class NFLTVScheduleComponent(TVScheduleComponent):
         display_date: Optional[datetime] = None,
         favorite_teams: Optional[List[Tuple[int, str]]] = None,
         schedule_items: Optional[List[str]] = None,
+        include_all_games: Optional[bool] = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -33,6 +35,7 @@ class NFLTVScheduleComponent(TVScheduleComponent):
             display_date=display_date,
             favorite_teams=favorite_teams,
             schedule_items=schedule_items,
+            include_all_games=include_all_games,
             **kwargs,
         )
 

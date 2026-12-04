@@ -156,9 +156,15 @@ Renders a two-column full-page recap: LLM-generated **Game Summary** on the left
 
 ### D. TV Schedule & Other Sports Components
 
+TV schedule components display today's upcoming broadcast times (ET) and TV channels, bolding games featuring your `teams:`. For MLB, NHL, NBA, and MLS, components default to showing your favorite `teams:` games (with their local RSN + any national channel) plus nationally televised games; pass `include_all_games: true` to list the entire league slate.
+
 | `type` | Default `title` | Supported Options | Description |
 | :--- | :--- | :--- | :--- |
-| `nfl_tv_schedule` | `"Upcoming NFL Broadcasts"` | `teams`, `title` | Compact 2-column table of upcoming NFL TV broadcast times & networks (prioritizing `teams`). |
+| `nfl_tv_schedule` | `"Today's Broadcasts"` | `teams`, `title`, `include_all_games` (default `true`), `max_games` | Upcoming NFL TV broadcast times & networks (bolding `teams`). |
+| `mlb_tv_schedule` | `"Today's MLB Broadcasts"` | `teams`, `title`, `include_all_games` (default `false`), `include_national`, `max_games` | MLB local RSN & national TV broadcast times (via MLB Stats API). |
+| `nhl_tv_schedule` | `"Today's NHL Broadcasts"` | `teams`, `title`, `include_all_games` (default `false`), `include_national`, `max_games` | NHL local & US national TV broadcast times (via NHL API). |
+| `nba_tv_schedule` | `"Today's NBA Broadcasts"` | `teams`, `title`, `include_all_games` (default `false`), `include_national`, `max_games` | NBA local RSN & national TV broadcast times (via ESPN API). |
+| `mls_tv_schedule` | `"Today's MLS Broadcasts"` | `teams`, `title`, `include_all_games` (default `false`), `include_national`, `max_games` | MLS linear TV & MLS Season Pass broadcast times (via ESPN API). |
 | `nfl_injuries` | `"Key Injuries"` | `teams`, `title` | Injury report table for the specified NFL `teams`. |
 | `home_run_derby` | `"Home Run Derby"` | `game_pk`, `title`, `page_slot: "front"` | MLB Home Run Derby round-by-round bracket (`"front"` or `"back"`). |
 

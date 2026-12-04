@@ -5,6 +5,7 @@ import logging
 import math
 from datetime import datetime
 from typing import Any, Optional, List, Dict, Tuple
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -250,6 +251,145 @@ class NBADataProvider(SportsDataProvider):
         except Exception:
             logger.exception("Error fetching NBA game scores for %s", date_str)
             return []
+
+    def get_day_schedule(self, date: Optional[datetime] = None) -> List[Dict[str, Any]]:
+        """Get NBA games and TV broadcast info scheduled for a calendar date (ET)."""
+        et_tz = ZoneInfo("America/New_York")
+        dt = date or datetime.now(et_tz)
+        target_date_et = dt.date() if isinstance(dt, datetime) else dt
+        date_param = target_date_et.strftime("%Y%m%d")
+
+        url = f"{self._base_url}/scoreboard"
+        try:
+            data = _call_espn_endpoint(url, timeout=self._request_timeout, params={"dates": date_param})
+        except Exception as e:
+            logger.warning("Error fetching NBA day schedule for %s: %s", date_param, e)
+            return []
+
+        def _append_unique(lst: List[str], item: str) -> None:
+            if item and item not in lst:
+                lst.append(item)
+
+        games: List[Dict[str, Any]] = []
+        for ev in data.get("events", []):
+            competitions = ev.get("competitions", [])
+            if not competitions:
+                continue
+            comp = competitions[0]
+            competitors = comp.get("competitors", [])
+            if len(competitors) < 2:
+                continue
+
+            home_c = next((c for c in competitors if c.get("homeAway") == "home"), competitors[0])
+            away_c = next((c for c in competitors if c.get("homeAway") == "away"), competitors[1])
+
+            home_team = str(home_c.get("team", {}).get("displayName", "Home Team"))
+            away_team = str(away_c.get("team", {}).get("displayName", "Away Team"))
+            home_espn_id = self._safe_int(home_c.get("id") or home_c.get("team", {}).get("id"))
+            away_espn_id = self._safe_int(away_c.get("id") or away_c.get("team", {}).get("id"))
+            home_team_id = ESPN_TO_NBA_ID.get(home_espn_id, home_espn_id) or None
+            away_team_id = ESPN_TO_NBA_ID.get(away_espn_id, away_espn_id) or None
+
+            raw_date = str(ev.get("date", ""))
+            time_et = ""
+            game_date_et = None
+            sort_ts = ""
+            if raw_date:
+                try:
+                    parsed_dt = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+                    dt_et = parsed_dt.astimezone(et_tz)
+                    time_et = dt_et.strftime("%-I:%M%p").lower() + " ET"
+                    game_date_et = dt_et.date()
+                    sort_ts = dt_et.isoformat()
+                except Exception:
+                    time_et = ""
+                    game_date_et = None
+
+            if game_date_et is not None and game_date_et != target_date_et:
+                continue
+
+            national_broadcasts: List[str] = []
+            local_home: List[str] = []
+            local_away: List[str] = []
+            league_pass: List[str] = []
+
+            for b in comp.get("broadcasts", []):
+                if not isinstance(b, dict):
+                    continue
+                market = str(b.get("market", "")).lower()
+                for n in b.get("names", []):
+                    name = str(n).strip()
+                    if not name:
+                        continue
+                    if "league pass" in name.lower():
+                        _append_unique(league_pass, name)
+                        continue
+                    if market == "national":
+                        _append_unique(national_broadcasts, name)
+                    elif market == "home":
+                        _append_unique(local_home, name)
+                    elif market == "away":
+                        _append_unique(local_away, name)
+                    else:
+                        _append_unique(local_home, name)
+
+            if not (national_broadcasts or local_home or local_away):
+                for gb in comp.get("geoBroadcasts", []):
+                    if not isinstance(gb, dict):
+                        continue
+                    media_name = str(gb.get("media", {}).get("shortName", "")).strip()
+                    if not media_name:
+                        continue
+                    if "league pass" in media_name.lower():
+                        _append_unique(league_pass, media_name)
+                        continue
+                    m_type = str(gb.get("market", {}).get("type", "")).lower()
+                    if m_type == "national":
+                        _append_unique(national_broadcasts, media_name)
+                    elif m_type == "home":
+                        _append_unique(local_home, media_name)
+                    elif m_type == "away":
+                        _append_unique(local_away, media_name)
+                    else:
+                        _append_unique(local_home, media_name)
+
+            broadcast_names: List[str] = []
+            for n in national_broadcasts + local_home + local_away:
+                _append_unique(broadcast_names, n)
+            if not broadcast_names:
+                for n in league_pass:
+                    _append_unique(broadcast_names, n)
+
+            broadcast_str = ", ".join(broadcast_names)
+            if time_et and broadcast_str:
+                schedule_line = f"{away_team} @ {home_team}: {time_et} ({broadcast_str})"
+            elif time_et:
+                schedule_line = f"{away_team} @ {home_team}: {time_et}"
+            else:
+                schedule_line = f"{away_team} @ {home_team}"
+
+            games.append({
+                "game_id": str(ev.get("id", "")),
+                "game_date": raw_date,
+                "game_date_et": game_date_et or target_date_et,
+                "time_et": time_et,
+                "away_team": away_team,
+                "home_team": home_team,
+                "away_team_id": away_team_id,
+                "home_team_id": home_team_id,
+                "broadcasts": broadcast_names,
+                "broadcast": broadcast_str,
+                "national_broadcasts": national_broadcasts,
+                "local_broadcasts": {"home": local_home, "away": local_away},
+                "is_national": bool(national_broadcasts),
+                "schedule_line": schedule_line,
+                "_sort_ts": sort_ts,
+            })
+
+        games.sort(key=lambda g: (g.get("_sort_ts", ""), g.get("away_team", ""), g.get("home_team", "")))
+        for g in games:
+            g.pop("_sort_ts", None)
+        return games
 
     def get_standings(self) -> pd.DataFrame:
         """

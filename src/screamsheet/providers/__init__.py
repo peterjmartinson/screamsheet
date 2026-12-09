@@ -30,6 +30,9 @@ from .climate_history_provider import ClimateHistoryProvider
 from .snow_provider import SnowProvider
 from .space_weather_provider import SpaceWeatherProvider
 from .teleconnection_effects_provider import TeleconnectionEffectsProvider
+from .calvin_hobbes_provider import CalvinHobbesProvider
+from .gocomics_provider import GoComicsProvider, resolve_comic_spec
+from .peanuts_provider import PeanutsSearchProvider
 
 __all__ = [
     "MLBDataProvider",
@@ -59,4 +62,8 @@ __all__ = [
     "ClimateHistoryProvider",
     "SnowProvider",
     "SpaceWeatherProvider",
+    "CalvinHobbesProvider",
+    "GoComicsProvider",
+    "PeanutsSearchProvider",
+    "resolve_comic_spec",
 ]

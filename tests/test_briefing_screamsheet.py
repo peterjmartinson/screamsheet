@@ -1171,4 +1171,370 @@ def test_agenda_timezone_aware_without_iso_timestamps():
     assert "1:50 PM" not in md
 
 
+def test_agenda_upcoming_days_zero_and_assignee_filtering():
+    """upcoming_days=0 fetches 1 day, omits Tomorrow's Agenda, and filters homework per kid."""
+    from screamsheet.components.briefing.agenda import AgendaComponent
+
+    ref_dt = datetime(2026, 12, 8)
+    day_payload = {
+        "date": "2026-12-08",
+        "metadata": {"timezone": "America/New_York"},
+        "agenda": [
+            {
+                "id": "e1",
+                "type": "event",
+                "title": "Baseball Practice",
+                "time": "04:30 PM - 06:00 PM",
+            }
+        ],
+        "sections": [
+            {
+                "title": "Isaac",
+                "tasks": [
+                    {
+                        "id": "hw-i1",
+                        "title": "Latin Chapter 7",
+                        "due": "2026-12-08",
+                        "assignee": "Isaac",
+                        "labels": [{"name": "Latin"}],
+                    },
+                    {
+                        "id": "hw-i2",
+                        "title": "Pre-Algebra Worksheet",
+                        "due": "2026-12-10",
+                        "assignee": "Isaac",
+                        "labels": [{"name": "Math"}],
+                    },
+                ],
+            },
+            {
+                "title": "Asher",
+                "tasks": [
+                    {
+                        "id": "hw-a1",
+                        "title": "Spelling Words",
+                        "due": "2026-12-08",
+                        "assignee": "Asher",
+                        "labels": [{"name": "Reading"}],
+                    }
+                ],
+            },
+        ],
+    }
+
+    mock_provider = MagicMock()
+    mock_provider.get_multi_day_agenda.return_value = [day_payload]
+
+    isaac_agenda = AgendaComponent(
+        date=ref_dt,
+        provider=mock_provider,
+        upcoming_days=0,
+        assignee="Isaac",
+        tasks_heading="HOMEWORK",
+    )
+    isaac_agenda.fetch_data()
+    mock_provider.get_multi_day_agenda.assert_called_once_with(ref_dt, num_days=1)
+
+    left_flowables = isaac_agenda._build_left_column_flowables(day_payload)
+    left_texts = " ".join(getattr(f, "text", "") for f in left_flowables if hasattr(f, "text"))
+    assert "TODAY'S AGENDA" in left_texts
+    assert "TOMORROW'S AGENDA" not in left_texts
+    assert "Baseball Practice" in left_texts
+
+    right_flowables = isaac_agenda._build_right_column_flowables([], today_data=day_payload)
+    right_texts = [getattr(f, "text", "") for f in right_flowables if hasattr(f, "text")]
+    joined_right = " ".join(right_texts)
+    assert "<b>HOMEWORK</b>" in right_texts
+    assert "<b>Isaac</b>" not in right_texts  # Redundant subheader suppressed under HOMEWORK
+    assert "Latin Chapter 7" in joined_right
+    assert "Pre-Algebra Worksheet" in joined_right
+    assert "Spelling Words" not in joined_right
+
+    md = isaac_agenda.render_markdown()
+    assert "## TODAY'S AGENDA" in md
+    assert "TOMORROW'S AGENDA" not in md
+    assert "NEXT" not in md
+    assert "## HOMEWORK" in md
+    assert "Latin Chapter 7" in md
+    assert "Spelling Words" not in md
+
+
+def test_comics_db_and_gocomics_provider_with_fallback(tmp_path):
+    """GoComicsProvider resolves friendly names, uses `comics.search`, records in DB, and falls back."""
+    import sys
+    from PIL import Image as PILImage
+    from screamsheet.db.comics_db import get_seen_strip_dates, is_strip_seen
+    from screamsheet.providers.gocomics_provider import GoComicsProvider, resolve_comic_spec
+
+    assert resolve_comic_spec("Calvin and Hobbes") == ("calvinandhobbes", "Calvin and Hobbes")
+    assert resolve_comic_spec("Peanuts") == ("peanuts", "Peanuts")
+
+    db_file = tmp_path / "test_comics.db"
+    cache_dir = tmp_path / "comic_cache"
+
+    fake_comics_mod = MagicMock()
+
+    def _fake_search(endpoint: str, date: str):
+        if date == "2026-12-08":
+            raise ValueError("Strip not yet published for today")
+        strip_obj = MagicMock()
+        strip_obj.title = "Calvin and Hobbes"
+        strip_obj.date = date
+        strip_obj.url = f"https://www.gocomics.com/{endpoint}/{date.replace('-', '/')}"
+        strip_obj.image_url = f"https://assets.amuniversal.com/{endpoint}_{date}.png"
+
+        def _fake_download(dest_path: str):
+            img = PILImage.new("RGB", (900, 280), (255, 255, 255))
+            img.save(dest_path, format="PNG")
+
+        strip_obj.download.side_effect = _fake_download
+        return strip_obj
+
+    fake_comics_mod.search.side_effect = _fake_search
+
+    provider = GoComicsProvider(
+        comic="Calvin and Hobbes",
+        date=datetime(2026, 12, 8),
+        db_path=db_file,
+        cache_dir=cache_dir,
+        fallback_lookback_days=3,
+    )
+
+    with patch.dict(sys.modules, {"comics": fake_comics_mod}):
+        result = provider.get_comic(datetime(2026, 12, 8))
+
+    assert result is not None
+    assert result["endpoint"] == "calvinandhobbes"
+    assert result["date"] == "2026-12-07"
+    assert result["local_path"] is not None
+    assert is_strip_seen("calvinandhobbes", "2026-12-07", db_path=db_file)
+    assert "2026-12-07" in get_seen_strip_dates("calvinandhobbes", db_path=db_file)
+
+
+def test_comic_component_rgba_transparency_and_kids_single_page_pdfs(tmp_path):
+    """ComicComponent composites transparent PNGs onto white and generates 1-page PDFs for Isaac & Asher."""
+    from PIL import Image as PILImage
+    from screamsheet.components import (
+        AgendaComponent,
+        ComicComponent,
+        CustomScreamsheet,
+        WeatherComponent,
+    )
+
+    # Create a transparent RGBA comic image; transparent pixels must composite to white (255), not black (0)
+    rgba_strip_path = tmp_path / "transparent_strip.png"
+    rgba_img = PILImage.new("RGBA", (900, 285), (0, 0, 0, 0))
+    # Draw a dark ink bar in the middle
+    for x in range(100, 800):
+        for y in range(120, 160):
+            rgba_img.putpixel((x, y), (20, 20, 20, 255))
+    rgba_img.save(rgba_strip_path, format="PNG")
+
+    shared_day = {
+        "date": "2026-12-08",
+        "metadata": {"timezone": "America/New_York"},
+        "agenda": [
+            {"id": "1", "type": "event", "title": "School", "time": "08:00 AM - 03:15 PM"},
+            {"id": "2", "type": "event", "title": "Practice", "time": "05:00 PM - 06:30 PM"},
+        ],
+        "sections": [
+            {
+                "title": "Isaac",
+                "tasks": [
+                    {"id": "i1", "title": "History Essay", "due": "2026-12-09", "assignee": "Isaac", "label": "History"},
+                ],
+            },
+            {
+                "title": "Asher",
+                "tasks": [
+                    {"id": "a1", "title": "Phonics Sheet", "due": "2026-12-08", "assignee": "Asher", "label": "Reading"},
+                ],
+            },
+        ],
+    }
+
+    fake_weather_forecasts = [
+        {"day": "Tue", "icon_url": "src/screamsheet/assets/weather/wi-day-sunny.png", "max_temp": 42, "min_temp": 29, "description": "Sunny"},
+        {"day": "Wed", "icon_url": "src/screamsheet/assets/weather/wi-day-cloudy.png", "max_temp": 45, "min_temp": 31, "description": "Partly Cloudy"},
+        {"day": "Thu", "icon_url": "src/screamsheet/assets/weather/wi-rain.png", "max_temp": 39, "min_temp": 33, "description": "Rain"},
+        {"day": "Fri", "icon_url": "src/screamsheet/assets/weather/wi-day-sunny.png", "max_temp": 36, "min_temp": 25, "description": "Clear"},
+        {"day": "Sat", "icon_url": "src/screamsheet/assets/weather/wi-day-sunny.png", "max_temp": 41, "min_temp": 28, "description": "Sunny"},
+    ]
+
+    for boy, comic_slug, comic_title in [
+        ("Isaac", "peanuts", "Peanuts"),
+        ("Asher", "calvinandhobbes", "Calvin and Hobbes"),
+    ]:
+        weather_comp = WeatherComponent(show_description=False, date=datetime(2026, 12, 8))
+        weather_comp.data = fake_weather_forecasts
+
+        agenda_comp = AgendaComponent(
+            date=datetime(2026, 12, 8),
+            multi_day_data=[shared_day],
+            upcoming_days=0,
+            assignee=boy,
+            tasks_heading="HOMEWORK",
+        )
+        comic_comp = ComicComponent(
+            comic=comic_slug,
+            title=comic_title,
+            date=datetime(2026, 12, 8),
+            cache_dir=tmp_path,
+            comic_data={
+                "endpoint": comic_slug,
+                "title": comic_title,
+                "date": "2026-12-08",
+                "img": f"https://www.gocomics.com/{comic_slug}/2026/12/08",
+                "local_path": str(rgba_strip_path),
+            },
+        )
+
+        out_pdf = tmp_path / f"{boy.lower()}_briefing.pdf"
+        sheet = CustomScreamsheet(
+            output_filename=str(out_pdf),
+            screamsheet_title="Screamsheet",
+            subtitle=f"{boy}'s Morning Briefing",
+            components=[weather_comp, agenda_comp, comic_comp],
+            date=datetime(2026, 12, 8),
+        )
+        pdf_path = sheet.generate()
+        assert out_pdf.exists()
+        assert len(sheet.packed_pages) == 1
+
+        # Verify PDF literally has 1 page (/Type /Page count excluding /Type /Pages)
+        pdf_bytes = out_pdf.read_bytes()
+        import re as _re
+        page_objs = _re.findall(rb"/Type\s*/Page\b", pdf_bytes)
+        assert len(page_objs) == 1, f"Expected 1-page PDF for {boy}, got {len(page_objs)}"
+
+    # Verify transparent corner pixel in generated _bw.png became white (255), not black (0)
+    bw_path = tmp_path / "transparent_strip_bw.png"
+    assert bw_path.exists()
+    with PILImage.open(bw_path) as bw_check:
+        assert bw_check.mode == "L"
+        assert bw_check.getpixel((0, 0)) == 255
+        assert bw_check.getpixel((400, 140)) < 50
+
+
+def test_peanuts_search_provider_on_this_day_and_format_matching(tmp_path):
+    """PeanutsSearchProvider picks an unseen 'On This Day' year matching weekday/Sunday format."""
+    from datetime import date as dt_date
+    from io import BytesIO
+    from pathlib import Path
+    from PIL import Image as PILImage
+    from screamsheet.db.comics_db import is_strip_seen
+    from screamsheet.providers.peanuts_provider import (
+        PeanutsSearchProvider,
+        build_on_this_day_candidates,
+    )
+
+    # Tuesday Dec 8 -> first candidates should all be non-Sundays
+    weekday_cands = build_on_this_day_candidates(dt_date(2026, 12, 8))
+    assert weekday_cands
+    assert weekday_cands[0].month == 12 and weekday_cands[0].day == 8
+    assert weekday_cands[0].weekday() != 6
+
+    # Sunday Dec 13 -> first candidates should all be Sundays
+    sunday_cands = build_on_this_day_candidates(dt_date(2026, 12, 13))
+    assert sunday_cands
+    assert sunday_cands[0].weekday() == 6
+
+    buf = BytesIO()
+    PILImage.new("L", (900, 190), 255).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.headers = {"Content-Type": "image/png"}
+    mock_resp.content = png_bytes
+
+    db_file = tmp_path / "peanuts.db"
+    cache_dir = tmp_path / "peanuts_cache"
+    prov = PeanutsSearchProvider(
+        date=datetime(2026, 12, 8),
+        db_path=db_file,
+        cache_dir=cache_dir,
+        rng_seed=42,
+    )
+
+    with patch("screamsheet.providers.peanuts_provider.requests.get", return_value=mock_resp) as mock_get:
+        res1 = prov.get_comic(datetime(2026, 12, 8))
+        assert res1 is not None
+        assert res1["endpoint"] == "peanuts"
+        assert res1["title"].startswith("Peanuts \u2014 December 8, 19")
+        assert Path(res1["local_path"]).exists()
+        assert is_strip_seen("peanuts", res1["date"], db_path=db_file)
+        assert mock_get.call_count == 1
+
+        # Re-running on the same day reuses the daily manifest without another HTTP call
+        res2 = prov.get_comic(datetime(2026, 12, 8))
+        assert res2 is not None
+        assert res2["date"] == res1["date"]
+        assert mock_get.call_count == 1
+
+
+def test_calvin_hobbes_provider_page_splitter_and_chronological_progression(tmp_path):
+    """CalvinHobbesProvider splits a 3-strip book page, drops bottom page numbers, and advances s1->s2->s3."""
+    from io import BytesIO
+    from PIL import Image as PILImage, ImageDraw
+    from screamsheet.db.comics_db import is_strip_seen
+    from screamsheet.providers.calvin_hobbes_provider import (
+        CalvinHobbesProvider,
+        split_page_into_strips,
+    )
+
+    # Synthetic 1224x1584 white book page with 3 stacked 320px-tall dark-bordered comic strips + tiny page number
+    page = PILImage.new("L", (1224, 1584), 255)
+    draw = ImageDraw.Draw(page)
+    for y0 in (160, 580, 1000):
+        draw.rectangle([70, y0, 1150, y0 + 320], outline=10, width=8)
+        draw.line([70, y0 + 160, 1150, y0 + 160], fill=30, width=4)
+    # Tiny 12px-tall page number 35px below strip 3 — must be discarded
+    draw.rectangle([590, 1365, 634, 1377], fill=10)
+
+    strips = split_page_into_strips(page)
+    assert len(strips) == 3
+    for crop in strips:
+        w, h = crop.size
+        assert 1050 <= w <= 1120
+        assert 315 <= h <= 345
+
+    buf = BytesIO()
+    page.save(buf, format="JPEG")
+    jpeg_bytes = buf.getvalue()
+
+    def _fake_get(url: str, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status.return_value = None
+        if "entities/Comic" in url:
+            resp.json.return_value = [
+                {"id": "p1", "strip_number": 1.0, "image_url": "https://base44.app/fake_page_1.jpg"},
+            ]
+        else:
+            resp.content = jpeg_bytes
+        return resp
+
+    db_file = tmp_path / "ch.db"
+    cache_dir = tmp_path / "ch_cache"
+    prov = CalvinHobbesProvider(db_path=db_file, cache_dir=cache_dir)
+
+    with patch("screamsheet.providers.calvin_hobbes_provider.requests.get", side_effect=_fake_get) as mock_get:
+        d1 = prov.get_comic(datetime(2026, 12, 8))
+        d2 = prov.get_comic(datetime(2026, 12, 9))
+        d3 = prov.get_comic(datetime(2026, 12, 10))
+
+    assert d1 is not None and d1["date"] == "p001_s1"
+    assert d2 is not None and d2["date"] == "p001_s2"
+    assert d3 is not None and d3["date"] == "p001_s3"
+    assert is_strip_seen("calvinandhobbes", "p001_s1", db_path=db_file)
+    assert is_strip_seen("calvinandhobbes", "p001_s2", db_path=db_file)
+    assert is_strip_seen("calvinandhobbes", "p001_s3", db_path=db_file)
+    # Only 2 HTTP calls total across 3 days: 1 catalog fetch + 1 page image download!
+    assert mock_get.call_count == 2
+
+
+
+
+
 

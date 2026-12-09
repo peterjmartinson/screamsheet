@@ -16,12 +16,15 @@ from .agenda import (
     sort_agenda_events,
 )
 from .briefing_back import BriefingBackComponent
+from .comic import ComicComponent, GoComicsComponent
 from .email_news import EmailNewsComponent
 from .important_emails import ImportantEmailsComponent
 from .xkcd import XKCDComponent
 
 __all__ = [
     "AgendaComponent",
+    "ComicComponent",
+    "GoComicsComponent",
     "EmailNewsComponent",
     "ImportantEmailsComponent",
     "BriefingBackComponent",

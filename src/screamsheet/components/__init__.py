@@ -16,7 +16,9 @@ from .box_score import (
 from .briefing import (
     AgendaComponent,
     BriefingBackComponent,
+    ComicComponent,
     EmailNewsComponent,
+    GoComicsComponent,
     ImportantEmailsComponent,
     XKCDComponent,
 )
@@ -126,6 +128,8 @@ __all__ = [
     "SkyHighlightsComponent",
     "SkyHoroscopeComponent",
     "AgendaComponent",
+    "ComicComponent",
+    "GoComicsComponent",
     "EmailNewsComponent",
     "ImportantEmailsComponent",
     "BriefingBackComponent",

@@ -188,6 +188,36 @@ def test_build_component_from_spec_instantiates_registered_components():
     )
     assert isinstance(wheel_comp, ZodiacWheelComponent)
 
+    from screamsheet.components import ComicComponent
+
+    peanuts_comp = _build_component_from_spec(
+        ComponentSpec(
+            type="comic",
+            title="Peanuts",
+            options={"comic": "peanuts"},
+        ),
+        today=today,
+    )
+    assert isinstance(peanuts_comp, ComicComponent)
+    assert peanuts_comp.endpoint == "peanuts"
+    assert peanuts_comp.title == "Peanuts"
+
+    kid_agenda_comp = _build_component_from_spec(
+        ComponentSpec(
+            type="agenda",
+            options={
+                "upcoming_days": 0,
+                "assignee": "Isaac",
+                "tasks_heading": "HOMEWORK",
+            },
+        ),
+        today=today,
+    )
+    assert isinstance(kid_agenda_comp, AgendaComponent)
+    assert kid_agenda_comp.upcoming_days == 0
+    assert kid_agenda_comp.assignee == "Isaac"
+    assert kid_agenda_comp.tasks_heading == "HOMEWORK"
+
 
 def test_run_order_generates_custom_component_screamsheets(tmp_path, mlb_standings_df):
     today = datetime(2026, 10, 21)

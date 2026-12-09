@@ -102,6 +102,9 @@ class BriefingConfig:
     latest_email_per_sender: bool = True
     unread_important_only: bool = True
     timezone: str = "America/New_York"
+    comic: Optional[str] = None
+    assignee: Optional[str] = None
+    tasks_heading: Optional[str] = None
     weather: WeatherLocationConfig = field(
         default_factory=lambda: WeatherLocationConfig(40.02, -75.34, "Bryn Mawr, PA")
     )
@@ -375,6 +378,16 @@ def _parse_briefing(raw: dict, weather_cfg: WeatherConfig) -> BriefingConfig:
         raw.get("unread_important_only", raw.get("important_unread_only", True))
     )
     timezone = str(raw.get("timezone", "America/New_York"))
+    raw_comic = raw.get("comic")
+    comic = str(raw_comic).strip() if (raw_comic is not None and str(raw_comic).strip()) else None
+    raw_assignee = raw.get("assignee", raw.get("kid"))
+    assignee = str(raw_assignee).strip() if (raw_assignee is not None and str(raw_assignee).strip()) else None
+    raw_tasks_heading = raw.get("tasks_heading")
+    tasks_heading = (
+        str(raw_tasks_heading).strip()
+        if (raw_tasks_heading is not None and str(raw_tasks_heading).strip())
+        else None
+    )
     weather_raw = raw.get("weather", {})
     if weather_raw:
         weather_loc = _parse_weather_location(weather_raw, 40.02, -75.34, "Bryn Mawr, PA")
@@ -392,6 +405,9 @@ def _parse_briefing(raw: dict, weather_cfg: WeatherConfig) -> BriefingConfig:
         latest_email_per_sender=latest_email_per_sender,
         unread_important_only=unread_important_only,
         timezone=timezone,
+        comic=comic,
+        assignee=assignee,
+        tasks_heading=tasks_heading,
         weather=weather_loc,
     )
 

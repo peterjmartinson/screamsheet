@@ -551,6 +551,9 @@ class ScreamsheetFactory:
         unread_important_only: bool = True,
         timezone: str = "America/New_York",
         title: Optional[str] = None,
+        comic: Optional[str] = None,
+        assignee: Optional[str] = None,
+        tasks_heading: Optional[str] = None,
     ) -> MorningBriefingScreamsheet:
         """
         Create a Morning Briefing screamsheet.
@@ -602,6 +605,9 @@ class ScreamsheetFactory:
             unread_important_only=unread_important_only,
             timezone=timezone,
             title=title,
+            comic=comic,
+            assignee=assignee,
+            tasks_heading=tasks_heading,
         )
 
     @staticmethod

@@ -210,6 +210,9 @@ class BriefingOrderOptions:
     unread_important_only: bool = True
     timezone: str = "America/New_York"
     title: str | None = None
+    comic: str | None = None
+    assignee: str | None = None
+    tasks_heading: str | None = None
 
 
 @dataclass

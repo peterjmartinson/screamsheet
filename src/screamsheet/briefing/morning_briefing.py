@@ -7,6 +7,7 @@ from ..base import BaseScreamsheet, Section
 from ..components.briefing import (
     AgendaComponent,
     BriefingBackComponent,
+    ComicComponent,
     EmailNewsComponent,
     ImportantEmailsComponent,
     XKCDComponent,
@@ -19,6 +20,7 @@ from .constants import DEFAULT_AGENDA_ENDPOINT
 
 TwoColumnAgendaSection = AgendaComponent
 TwoColumnBriefingBackSection = BriefingBackComponent
+ComicSection = ComicComponent
 EmailNewsSection = EmailNewsComponent
 ImportantEmailsSection = ImportantEmailsComponent
 WeatherSection = WeatherComponent
@@ -61,6 +63,9 @@ class MorningBriefingScreamsheet(BaseScreamsheet):
         unread_important_only: bool = True,
         timezone: str = DEFAULT_AGENDA_TIMEZONE,
         title: Optional[str] = None,
+        comic: Optional[str] = None,
+        assignee: Optional[str] = None,
+        tasks_heading: Optional[str] = None,
     ):
         target_date = date if date is not None else datetime.now()
         super().__init__(output_filename, date=target_date, display_date=target_date, title=title)
@@ -75,6 +80,9 @@ class MorningBriefingScreamsheet(BaseScreamsheet):
         self.weather_location_name = weather_location_name
         self.upcoming_days = upcoming_days
         self.include_xkcd = include_xkcd
+        self.comic = str(comic).strip() if (comic is not None and str(comic).strip()) else None
+        self.assignee = assignee
+        self.tasks_heading = tasks_heading
         self.include_email_news = include_email_news
         self.gmail_label = gmail_label
         self.gmail_username = gmail_username
@@ -88,7 +96,10 @@ class MorningBriefingScreamsheet(BaseScreamsheet):
             api_url=self.api_url,
             timezone=self.timezone,
         )
-        self.xkcd_provider = XKCDProvider() if self.include_xkcd else None
+        use_xkcd = (self.comic is None and self.include_xkcd) or (
+            self.comic is not None and self.comic.lower() == "xkcd"
+        )
+        self.xkcd_provider = XKCDProvider() if use_xkcd else None
 
     def get_title(self) -> str:
         if self.subscriber_name:
@@ -121,11 +132,20 @@ class MorningBriefingScreamsheet(BaseScreamsheet):
             title="Agenda",
             upcoming_days=self.upcoming_days,
             timezone=self.timezone,
+            assignee=self.assignee,
+            tasks_heading=self.tasks_heading,
         )
         sections.append(agenda_sec)
 
-        # 3. XKCD Comic below the agenda
-        if self.include_xkcd and self.xkcd_provider:
+        # 3. Comic below the agenda (GoComics strip if configured, otherwise XKCD when enabled)
+        if self.comic and self.comic.lower() != "xkcd":
+            sections.append(
+                ComicSection(
+                    comic=self.comic,
+                    date=self.date,
+                )
+            )
+        elif ((self.comic and self.comic.lower() == "xkcd") or (self.comic is None and self.include_xkcd)) and self.xkcd_provider:
             sections.append(
                 XKCDSection(
                     provider=self.xkcd_provider,

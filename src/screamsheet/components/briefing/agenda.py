@@ -387,6 +387,10 @@ class AgendaComponent(ScreamsheetComponent):
         payload: Optional[Dict[str, Any]] = None,
         api_url: str = DEFAULT_AGENDA_ENDPOINT,
         timezone: Optional[str] = None,
+        assignee: Optional[str] = None,
+        kid: Optional[str] = None,
+        tasks_heading: Optional[str] = None,
+        section_filter: Optional[List[str]] = None,
         **kwargs: Any,
     ) -> None:
         self.payload = payload or {}
@@ -397,6 +401,22 @@ class AgendaComponent(ScreamsheetComponent):
             or DEFAULT_AGENDA_TIMEZONE
         )
         self._target_tz = _resolve_zoneinfo(self.timezone, default=EASTERN_TZ)
+        resolved_assignee = assignee if assignee is not None else kid
+        self.assignee: Optional[str] = (
+            str(resolved_assignee).strip()
+            if (resolved_assignee is not None and str(resolved_assignee).strip())
+            else None
+        )
+        self.tasks_heading: Optional[str] = (
+            str(tasks_heading).strip()
+            if (tasks_heading is not None and str(tasks_heading).strip())
+            else None
+        )
+        self.section_filter: Optional[List[str]] = (
+            [str(s).strip() for s in section_filter if str(s).strip()]
+            if section_filter
+            else None
+        )
         super().__init__(
             title=title,
             provider=provider,
@@ -405,7 +425,7 @@ class AgendaComponent(ScreamsheetComponent):
             **kwargs,
         )
         self.multi_day_data: List[Dict[str, Any]] = multi_day_data or []
-        self.upcoming_days = max(1, upcoming_days)
+        self.upcoming_days = max(0, upcoming_days)
         self._setup_styles()
 
     def create_default_provider(self) -> Any:
@@ -566,6 +586,60 @@ class AgendaComponent(ScreamsheetComponent):
                 flowables.append(Spacer(1, 1.5))
         return flowables
 
+    def _filter_sections(self, sections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Filter task sections by section_filter and/or assignee (kid) when configured."""
+        if not sections:
+            return []
+        filtered = sections
+        if self.section_filter:
+            allowed = {s.lower() for s in self.section_filter}
+            filtered = [
+                sec
+                for sec in filtered
+                if (sec.get("title") or "").strip().lower() in allowed
+            ]
+        if self.assignee:
+            target = self.assignee.lower()
+            assignee_filtered: List[Dict[str, Any]] = []
+            for sec in filtered:
+                sec_title_norm = (sec.get("title") or "").strip().lower()
+                kept_tasks = []
+                for task in sec.get("tasks", []):
+                    t_assignee = (task.get("assignee") or "").strip().lower()
+                    t_kid = (task.get("kid") or "").strip().lower()
+                    if t_assignee == target or t_kid == target:
+                        kept_tasks.append(task)
+                    elif not t_assignee and not t_kid and sec_title_norm == target:
+                        kept_tasks.append(task)
+                if kept_tasks:
+                    assignee_filtered.append({**sec, "tasks": kept_tasks})
+            filtered = assignee_filtered
+        return filtered
+
+    def _should_suppress_task_subheader(self, hdr_title: str) -> bool:
+        """Return True when a per-section subheader would duplicate tasks_heading on a single-person sheet."""
+        if not self.tasks_heading or not self.assignee:
+            return False
+        hdr_norm = hdr_title.strip().lower()
+        target = self.assignee.lower()
+        heading_norm = self.tasks_heading.lower()
+        redundant = {
+            target,
+            heading_norm,
+            "homework",
+            "tasks",
+            f"homework — {target}",
+            f"homework &mdash; {target}",
+            f"{heading_norm} — {target}",
+            f"{heading_norm} &mdash; {target}",
+        }
+        return hdr_norm in redundant
+
+    def _empty_tasks_label(self) -> str:
+        if self.tasks_heading and "homework" in self.tasks_heading.lower():
+            return "No active homework"
+        return "No active tasks"
+
     def _render_tasks_block(
         self,
         sections: List[Dict[str, Any]],
@@ -581,7 +655,9 @@ class AgendaComponent(ScreamsheetComponent):
         else:
             target_date = datetime.now().date()
 
-        for sec in sections:
+        active_sections = self._filter_sections(sections)
+
+        for sec in active_sections:
             tasks = sec.get("tasks", [])
             if not tasks:
                 continue
@@ -603,10 +679,11 @@ class AgendaComponent(ScreamsheetComponent):
                 else:
                     hdr_title = sec_title
 
-                flowables.append(Paragraph(f"<b>{hdr_title}</b>", self._sub_hdr))
-                flowables.append(
-                    HRFlowable(width="100%", thickness=0.4, color=colors.HexColor("#888888"), spaceAfter=2)
-                )
+                if not self._should_suppress_task_subheader(hdr_title):
+                    flowables.append(Paragraph(f"<b>{hdr_title}</b>", self._sub_hdr))
+                    flowables.append(
+                        HRFlowable(width="100%", thickness=0.4, color=colors.HexColor("#888888"), spaceAfter=2)
+                    )
 
                 cat_groups = group_and_sort_tasks_by_due(t_list, target_date)
                 for cat_key, cat_label, cat_tasks in cat_groups:
@@ -652,6 +729,9 @@ class AgendaComponent(ScreamsheetComponent):
         today_source_tz = resolve_response_timezone(today_data)
         flowables.extend(self._render_events_block(events, ref_date=today_dt, source_tz=today_source_tz))
 
+        if self.upcoming_days == 0:
+            return flowables
+
         if self.upcoming_days == 1:
             flowables.append(Spacer(1, 6))
             flowables.append(Paragraph("<b>TOMORROW'S AGENDA</b>", self._col_h1))
@@ -688,10 +768,16 @@ class AgendaComponent(ScreamsheetComponent):
     ) -> List[Any]:
         flowables: List[Any] = []
 
-        if self.upcoming_days == 1:
-            sections = (today_data or {}).get("sections", [])
+        if self.upcoming_days in (0, 1):
+            if self.tasks_heading:
+                flowables.append(Paragraph(f"<b>{self.tasks_heading}</b>", self._col_h1))
+                flowables.append(
+                    HRFlowable(width="100%", thickness=0.75, color=colors.HexColor("#222222"), spaceAfter=3)
+                )
+            raw_sections = (today_data or {}).get("sections", [])
+            sections = self._filter_sections(raw_sections)
             if not sections or not any(s.get("tasks") for s in sections):
-                flowables.append(Paragraph("<i>No active tasks</i>", self._empty_style))
+                flowables.append(Paragraph(f"<i>{self._empty_tasks_label()}</i>", self._empty_style))
             else:
                 today_date_str = (today_data or {}).get("date")
                 try:
@@ -790,6 +876,60 @@ class AgendaComponent(ScreamsheetComponent):
         )
         return [col_table]
 
+    def _render_tasks_markdown_lines(
+        self,
+        sections: List[Dict[str, Any]],
+        ref_d: dt_date,
+    ) -> List[str]:
+        lines: List[str] = []
+        if self.tasks_heading:
+            lines.append(f"## {self.tasks_heading}\n")
+        active_sections = self._filter_sections(sections)
+        if not active_sections or not any(s.get("tasks") for s in active_sections):
+            if self.tasks_heading:
+                lines.append(f"_{self._empty_tasks_label()}_\n")
+            return lines
+
+        for sec in active_sections:
+            sec_title = (sec.get("title") or "Tasks").strip()
+            grouped_tasks: Dict[str, List[Dict[str, Any]]] = {}
+            for task in sec.get("tasks", []):
+                assignee = (task.get("assignee") or "").strip()
+                if assignee not in grouped_tasks:
+                    grouped_tasks[assignee] = []
+                grouped_tasks[assignee].append(task)
+
+            for assignee, t_list in grouped_tasks.items():
+                if assignee:
+                    if sec_title.lower() == assignee.lower():
+                        sub_title = sec_title
+                    else:
+                        sub_title = f"{sec_title} — {assignee}"
+                else:
+                    sub_title = sec_title
+
+                if not self._should_suppress_task_subheader(sub_title):
+                    lines.append(f"### {sub_title}\n")
+                cat_groups = group_and_sort_tasks_by_due(t_list, ref_d)
+                for cat_key, cat_label, cat_tasks in cat_groups:
+                    lines.append(f"#### {cat_label}")
+                    for task in cat_tasks:
+                        label = extract_task_label(task)
+                        t_title = (task.get("title") or task.get("name") or "").strip()
+                        due = format_due_date(task.get("due", ""))
+
+                        parts = []
+                        if label:
+                            parts.append(f"**{label}**")
+                        if t_title:
+                            parts.append(t_title)
+                        task_line = " ".join(parts)
+                        if due:
+                            task_line += f" ({due})"
+                        lines.append(task_line)
+                    lines.append("")
+        return lines
+
     def render_markdown(self) -> str:
         if not self.multi_day_data and self.provider:
             self.fetch_data()
@@ -838,7 +978,12 @@ class AgendaComponent(ScreamsheetComponent):
                     lines.append(f"_{acc_clean}_")
             lines.append("")
 
-        if self.upcoming_days == 1:
+        ref_d = today_dt.date() if isinstance(today_dt, datetime) else today_dt
+
+        if self.upcoming_days == 0:
+            lines.append("---\n")
+            lines.extend(self._render_tasks_markdown_lines(today_data.get("sections", []), ref_d))
+        elif self.upcoming_days == 1:
             tomorrow_data = self.multi_day_data[1] if len(self.multi_day_data) > 1 else {}
             tomorrow_date_str = tomorrow_data.get("date")
             try:
@@ -887,84 +1032,9 @@ class AgendaComponent(ScreamsheetComponent):
                 lines.append("")
 
             lines.append("---\n")
-            ref_d = today_dt.date() if isinstance(today_dt, datetime) else today_dt
-            for sec in today_data.get("sections", []):
-                sec_title = (sec.get("title") or "Tasks").strip()
-                grouped_tasks: Dict[str, List[Dict[str, Any]]] = {}
-                for task in sec.get("tasks", []):
-                    assignee = (task.get("assignee") or "").strip()
-                    if assignee not in grouped_tasks:
-                        grouped_tasks[assignee] = []
-                    grouped_tasks[assignee].append(task)
-
-                for assignee, t_list in grouped_tasks.items():
-                    if assignee:
-                        if sec_title.lower() == assignee.lower():
-                            sub_title = sec_title
-                        else:
-                            sub_title = f"{sec_title} — {assignee}"
-                    else:
-                        sub_title = sec_title
-
-                    lines.append(f"### {sub_title}\n")
-                    cat_groups = group_and_sort_tasks_by_due(t_list, ref_d)
-                    for cat_key, cat_label, cat_tasks in cat_groups:
-                        lines.append(f"#### {cat_label}")
-                        for task in cat_tasks:
-                            label = extract_task_label(task)
-                            t_title = (task.get("title") or task.get("name") or "").strip()
-                            due = format_due_date(task.get("due", ""))
-
-                            parts = []
-                            if label:
-                                parts.append(f"**{label}**")
-                            if t_title:
-                                parts.append(t_title)
-                            task_line = " ".join(parts)
-                            if due:
-                                task_line += f" ({due})"
-                            lines.append(task_line)
-                        lines.append("")
+            lines.extend(self._render_tasks_markdown_lines(today_data.get("sections", []), ref_d))
         else:
-            ref_d = today_dt.date() if isinstance(today_dt, datetime) else today_dt
-            for sec in today_data.get("sections", []):
-                sec_title = (sec.get("title") or "Tasks").strip()
-                grouped_tasks = {}
-                for task in sec.get("tasks", []):
-                    assignee = (task.get("assignee") or "").strip()
-                    if assignee not in grouped_tasks:
-                        grouped_tasks[assignee] = []
-                    grouped_tasks[assignee].append(task)
-
-                for assignee, t_list in grouped_tasks.items():
-                    if assignee:
-                        if sec_title.lower() == assignee.lower():
-                            sub_title = sec_title
-                        else:
-                            sub_title = f"{sec_title} — {assignee}"
-                    else:
-                        sub_title = sec_title
-
-                    lines.append(f"### {sub_title}\n")
-                    cat_groups = group_and_sort_tasks_by_due(t_list, ref_d)
-                    for cat_key, cat_label, cat_tasks in cat_groups:
-                        lines.append(f"#### {cat_label}")
-                        for task in cat_tasks:
-                            label = extract_task_label(task)
-                            t_title = (task.get("title") or task.get("name") or "").strip()
-                            due = format_due_date(task.get("due", ""))
-
-                            parts = []
-                            if label:
-                                parts.append(f"**{label}**")
-                            if t_title:
-                                parts.append(t_title)
-                            task_line = " ".join(parts)
-                            if due:
-                                task_line += f" ({due})"
-                            lines.append(task_line)
-                        lines.append("")
-
+            lines.extend(self._render_tasks_markdown_lines(today_data.get("sections", []), ref_d))
             lines.append("---\n")
             upcoming_data = self.multi_day_data[1:] if len(self.multi_day_data) > 1 else []
             lines.append(f"## NEXT {len(upcoming_data)} DAYS\n")

@@ -383,6 +383,9 @@ def _run_briefing(
         "timezone": options.timezone,
         "date": today,
         "title": options.title,
+        "comic": options.comic,
+        "assignee": options.assignee,
+        "tasks_heading": options.tasks_heading,
     }
     if options.api_url:
         kwargs["api_url"] = options.api_url

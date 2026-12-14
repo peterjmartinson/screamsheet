@@ -126,6 +126,26 @@ class NFLDataProvider(SportsDataProvider):
         # Get team name lookup
         team_name_lookup = self._get_team_name_lookup()
         id_pattern = re.compile(r"/teams/(\d+)")
+
+        def _parse_stat_dict(stats: Any) -> Dict[str, Any]:
+            if not isinstance(stats, list):
+                return {}
+            return {
+                stat["name"]: stat.get("value", stat.get("displayValue"))
+                for stat in stats
+                if isinstance(stat, dict) and "name" in stat
+            }
+
+        def _safe_num(val: Any, default: Any = 0, as_float: bool = False) -> Any:
+            if val is None:
+                return default
+            try:
+                f = float(val)
+                if as_float:
+                    return f
+                return int(f) if f.is_integer() else f
+            except (ValueError, TypeError):
+                return default
         
         for group_id, conference_name in conferences.items():
             url = f"{base_standings_url}{group_id}/standings/0"
@@ -156,17 +176,17 @@ class NFLDataProvider(SportsDataProvider):
                 # Get overall record (first record entry)
                 overall_record = records[0]
                 stats = overall_record.get("stats", [])
-                stat_dict = {stat["name"]: stat["value"] for stat in stats}
+                stat_dict = _parse_stat_dict(stats)
                 
                 team_obj = {
                     "conference": conference_name,
                     "team": team_name,
-                    "wins": stat_dict.get("wins", 0),
-                    "losses": stat_dict.get("losses", 0),
-                    "ties": stat_dict.get("ties", 0),
-                    "winPercent": stat_dict.get("winPercent", 0.0),
-                    "pointDifferential": stat_dict.get("pointDifferential", 0),
-                    "divisionWinPercent": stat_dict.get("divisionWinPercent", 0.0),
+                    "wins": _safe_num(stat_dict.get("wins"), 0),
+                    "losses": _safe_num(stat_dict.get("losses"), 0),
+                    "ties": _safe_num(stat_dict.get("ties"), 0),
+                    "winPercent": _safe_num(stat_dict.get("winPercent"), 0.0, as_float=True),
+                    "pointDifferential": _safe_num(stat_dict.get("pointDifferential"), 0),
+                    "divisionWinPercent": _safe_num(stat_dict.get("divisionWinPercent"), 0.0, as_float=True),
                 }
                 all_standings.append(team_obj)
         
@@ -202,16 +222,16 @@ class NFLDataProvider(SportsDataProvider):
                         continue
                     overall_record = records[0]
                     stats = overall_record.get("stats", [])
-                    stat_dict = {stat["name"]: stat["value"] for stat in stats}
+                    stat_dict = _parse_stat_dict(stats)
                     all_standings.append({
                         "conference": conference_name,
                         "team": team_name,
-                        "wins": stat_dict.get("wins", 0),
-                        "losses": stat_dict.get("losses", 0),
-                        "ties": stat_dict.get("ties", 0),
-                        "winPercent": stat_dict.get("winPercent", 0.0),
-                        "pointDifferential": stat_dict.get("pointDifferential", 0),
-                        "divisionWinPercent": stat_dict.get("divisionWinPercent", 0.0),
+                        "wins": _safe_num(stat_dict.get("wins"), 0),
+                        "losses": _safe_num(stat_dict.get("losses"), 0),
+                        "ties": _safe_num(stat_dict.get("ties"), 0),
+                        "winPercent": _safe_num(stat_dict.get("winPercent"), 0.0, as_float=True),
+                        "pointDifferential": _safe_num(stat_dict.get("pointDifferential"), 0),
+                        "divisionWinPercent": _safe_num(stat_dict.get("divisionWinPercent"), 0.0, as_float=True),
                     })
             standings = pd.DataFrame(all_standings)
 
@@ -245,16 +265,16 @@ class NFLDataProvider(SportsDataProvider):
                         continue
                     overall_record = records[0]
                     stats = overall_record.get("stats", [])
-                    stat_dict = {stat["name"]: stat["value"] for stat in stats}
+                    stat_dict = _parse_stat_dict(stats)
                     all_standings.append({
                         "conference": conference_name,
                         "team": team_name,
-                        "wins": stat_dict.get("wins", 0),
-                        "losses": stat_dict.get("losses", 0),
-                        "ties": stat_dict.get("ties", 0),
-                        "winPercent": stat_dict.get("winPercent", 0.0),
-                        "pointDifferential": stat_dict.get("pointDifferential", 0),
-                        "divisionWinPercent": stat_dict.get("divisionWinPercent", 0.0),
+                        "wins": _safe_num(stat_dict.get("wins"), 0),
+                        "losses": _safe_num(stat_dict.get("losses"), 0),
+                        "ties": _safe_num(stat_dict.get("ties"), 0),
+                        "winPercent": _safe_num(stat_dict.get("winPercent"), 0.0, as_float=True),
+                        "pointDifferential": _safe_num(stat_dict.get("pointDifferential"), 0),
+                        "divisionWinPercent": _safe_num(stat_dict.get("divisionWinPercent"), 0.0, as_float=True),
                     })
 
             standings = pd.DataFrame(all_standings)

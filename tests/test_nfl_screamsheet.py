@@ -774,6 +774,105 @@ def test_nfl_news_provider_injury_focus():
             assert NFLNewsProvider.is_injury_article(mock_entries[2]) is True
 
 
+def test_nfl_data_provider_get_standings_handles_stats_without_value():
+    """ESPN late-season standings include clinch/elimination date entries with displayValue only (no 'value')."""
+    from screamsheet.providers.nfl_provider import NFLDataProvider
+
+    with patch("requests.get") as mock_init_get:
+        mock_init_get.return_value.json.return_value = {}
+        mock_init_get.return_value.raise_for_status.return_value = None
+        provider = NFLDataProvider()
+
+    provider.current_season = 2026
+    provider.current_week = {"SeasonValue": 2, "WeekValue": 15}
+
+    teams_payload = {
+        "sports": [
+            {
+                "leagues": [
+                    {
+                        "teams": [
+                            {"team": {"id": "21", "displayName": "Philadelphia Eagles"}},
+                            {"team": {"id": "12", "displayName": "Kansas City Chiefs"}},
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+    nfc_payload = {
+        "standings": [
+            {
+                "team": {"$ref": "http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/teams/21"},
+                "records": [
+                    {
+                        "stats": [
+                            {"name": "wins", "value": 12.0, "displayValue": "12"},
+                            {"name": "losses", "value": 1.0, "displayValue": "1"},
+                            {"name": "ties", "value": 0.0, "displayValue": "0"},
+                            {"name": "winPercent", "value": 0.9230769, "displayValue": ".923"},
+                            {"name": "pointDifferential", "value": 138.0, "displayValue": "+138"},
+                            {"name": "divisionWinPercent", "value": 1.0, "displayValue": "1.000"},
+                            {"name": "clinchDivisionDate", "displayValue": "2026-12-13"},
+                            {"name": "clinchPlayoffDate", "displayValue": "2026-12-13"},
+                        ]
+                    }
+                ],
+            }
+        ]
+    }
+    afc_payload = {
+        "standings": [
+            {
+                "team": {"$ref": "http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/teams/12"},
+                "records": [
+                    {
+                        "stats": [
+                            {"name": "wins", "value": 10.0, "displayValue": "10"},
+                            {"name": "losses", "value": 3.0, "displayValue": "3"},
+                            {"name": "ties", "value": 0.0, "displayValue": "0"},
+                            {"name": "winPercent", "displayValue": ".769"},
+                            {"name": "pointDifferential", "value": 64.0, "displayValue": "+64"},
+                            {"name": "eliminatedDate", "displayValue": "2026-12-06"},
+                            {"displayValue": "malformed-no-name"},
+                        ]
+                    }
+                ],
+            }
+        ]
+    }
+
+    def fake_get(url: str, **kwargs):
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        if url.endswith("/teams"):
+            resp.json.return_value = teams_payload
+        elif "/groups/7/standings/0" in url:
+            resp.json.return_value = nfc_payload
+        elif "/groups/8/standings/0" in url:
+            resp.json.return_value = afc_payload
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    with patch("requests.get", side_effect=fake_get):
+        df = provider.get_standings()
+
+    assert len(df) == 2
+    eagles = df[df["team"] == "Philadelphia Eagles"].iloc[0]
+    assert eagles["conference"] == "NFC"
+    assert eagles["wins"] == 12
+    assert eagles["losses"] == 1
+    assert eagles["ties"] == 0
+    assert pytest.approx(eagles["winPercent"], rel=1e-4) == 0.9230769
+
+    chiefs = df[df["team"] == "Kansas City Chiefs"].iloc[0]
+    assert chiefs["conference"] == "AFC"
+    assert chiefs["wins"] == 10
+    assert pytest.approx(chiefs["winPercent"], rel=1e-3) == 0.769
+
+
+
 
 
 

@@ -313,12 +313,45 @@ class PoliticalNewsProvider(UnifiedNewsProvider):
             logger.error("PoliticalNewsProvider: White House fetch failed: %s", exc)
             wh = []
 
+        from ..news.novelty import SubscriberNewsFilter, get_active_news_session  # noqa: PLC0415
         from ..political.processor import PoliticalNewsProcessor  # noqa: PLC0415
 
         all_entries = rss + wh
         processor = PoliticalNewsProcessor()
-        entries = processor.process(all_entries)
-        top = entries[: self.max_articles]
+        session = get_active_news_session()
+        if session is not None and session.is_active and hasattr(processor, "process_clusters"):
+            all_clusters = processor.process_clusters(all_entries, top_n=None)
+            selected_clusters = SubscriberNewsFilter(session=session).select_novel_clusters(
+                all_clusters,
+                max_articles=self.max_articles,
+                category="political",
+                body_scraper=self._scrape_article_text,
+            )
+            top = [
+                {
+                    "title": c.topic,
+                    "link": c.primary_link,
+                    "published": c.published,
+                    "summary": c.combined_summary,
+                    "source": ", ".join(c.sources),
+                    "sources": c.sources,
+                    "score": c.score,
+                    "reports": [
+                        {
+                            "source": a.get("source", "Unknown"),
+                            "title": a.get("title", ""),
+                            "summary": a.get("summary", ""),
+                            "link": a.get("link", ""),
+                        }
+                        for a in c.articles
+                    ],
+                    "is_cluster": True,
+                }
+                for c in selected_clusters
+            ]
+        else:
+            entries = processor.process(all_entries)
+            top = entries[: self.max_articles]
 
         result = []
         for i, entry in enumerate(top):

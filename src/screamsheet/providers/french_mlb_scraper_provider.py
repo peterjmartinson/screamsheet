@@ -74,14 +74,17 @@ class FrenchMLBScraperProvider(NewsDataProvider):
         """
         Fetch up to two French-language MLB articles.
 
-        Scrapes both sources, combines the article pools, then applies
-        team-priority routing.  Returns fewer than two only when not
-        enough articles are available across both feeds.
+        Scrapes both sources, combines the article pools, filters out articles
+        already shown to the active subscriber (when a session is active), then
+        applies team-priority routing.
         """
+        from ..news.novelty import SubscriberNewsFilter
+
         all_articles: List[Dict[str, str]] = []
         for source in self.SOURCES:
             all_articles.extend(self._scrape_source(source))
-        return self._select_two(all_articles)
+        novel_articles = SubscriberNewsFilter().filter_french_articles(all_articles)
+        return self._select_two(novel_articles)
 
     # ------------------------------------------------------------------
     # Internal helpers

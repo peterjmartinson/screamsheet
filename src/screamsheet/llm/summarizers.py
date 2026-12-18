@@ -789,3 +789,32 @@ class WeatherPatternsSummarizer(FilePromptMixin, BaseGameSummaryGenerator):
         )
 
 
+class NewsDevelopmentJudgeSummarizer(FilePromptMixin, BaseGameSummaryGenerator):
+    """
+    Evaluates whether a candidate news cluster contains a genuine new factual
+    development relative to previously delivered stories on the same topic.
+
+    Expected ``data`` keys
+    ----------------------
+    - ``prior_stories``     list[dict] — stories previously shown to the subscriber
+    - ``candidate_reports`` list[dict] — new candidate reports on the topic
+
+    Output is a JSON object string: ``{"is_development": bool, "reason": str}``.
+    """
+
+    _PROMPT_FILE = Path("news_development_judge.txt")
+
+    def __init__(
+        self,
+        gemini_api_key: Optional[str] = None,
+        grok_api_key: Optional[str] = None,
+        config: LLMConfig = DEFAULT_LLM_CONFIG,
+    ) -> None:
+        BaseGameSummaryGenerator.__init__(
+            self,
+            gemini_api_key=gemini_api_key,
+            grok_api_key=grok_api_key,
+            config=config,
+        )
+
+

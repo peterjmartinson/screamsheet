@@ -62,6 +62,9 @@ class NFLNewsProvider(UnifiedNewsProvider):
         if not self.injury_focus:
             return super().get_articles()
 
+        if self._cached_articles_result is not None:
+            return self._cached_articles_result
+
         active_sources = self._get_active_sources()
         source_bonuses = self._get_source_bonuses(active_sources)
         all_entries: List[Dict[str, Any]] = []
@@ -121,19 +124,24 @@ class NFLNewsProvider(UnifiedNewsProvider):
                         rss_dict["team_tag"] = matched_team
                     all_entries.append(rss_dict)
 
-        injury_entries = [e for e in all_entries if self.is_injury_article(e)]
+        from ..news.novelty import get_active_news_session
 
-        # If we have enough injury entries to fill the requested slots, cluster exclusively from them
-        if len(injury_entries) >= self.max_articles:
+        injury_entries = [e for e in all_entries if self.is_injury_article(e)]
+        session = get_active_news_session()
+
+        # When no subscriber history filter is active, cluster exclusively from injury stories if enough exist.
+        # When subscriber history filtering is active, boost injury stories heavily and retain general stories
+        # as fallback in case top injury stories were already seen.
+        if len(injury_entries) >= self.max_articles and not (session is not None and session.is_active):
             target_entries = injury_entries
         else:
-            # Otherwise boost injury entries so they rank first, and backfill with general news
+            boost = 1000 if (session is not None and session.is_active) else 100
             for e in injury_entries:
-                e["source_bonus"] = e.get("source_bonus", 0) + 100
+                e["source_bonus"] = e.get("source_bonus", 0) + boost
             target_entries = injury_entries + [e for e in all_entries if e not in injury_entries]
 
         default_source = active_sources[0].name if active_sources else ""
-        return self._score_and_cluster_entries(
+        self._cached_articles_result = self._score_and_cluster_entries(
             entries=target_entries,
             sport=self.sport,
             favorite_teams=[str(t) for t in self.favorite_teams],
@@ -142,5 +150,8 @@ class NFLNewsProvider(UnifiedNewsProvider):
             similarity_threshold=self.similarity_threshold,
             default_source=default_source,
             source_bonuses=source_bonuses,
+            max_age_days=self.max_age_days,
+            reference_date=self.reference_date,
         )
+        return self._cached_articles_result
 

@@ -268,10 +268,29 @@ def _build_sheets(today_str: str) -> tuple[list, str]:
     ], output_dir
 
 
-def _run_sheet(label: str, factory_fn, output_dir: str) -> None:
+def _run_sheet(
+    label: str,
+    factory_fn,
+    output_dir: str,
+    subscriber_id: str | None = None,
+    today: datetime | None = None,
+) -> None:
+    from .news.novelty import NoUnseenNewsError, subscriber_news_session
+
     _log = logging.getLogger(__name__)
-    sheet = factory_fn()
-    pdf_path = sheet.generate()
+    sheet_slug = label.lower().split("—")[0].strip().replace(" ", "_")
+    try:
+        with subscriber_news_session(
+            subscriber_id=subscriber_id,
+            sheet_type=sheet_slug,
+            reference_date=today,
+        ):
+            sheet = factory_fn()
+            pdf_path = sheet.generate()
+    except NoUnseenNewsError as exc:
+        _log.info("Skipped %s: %s", label, exc)
+        return
+
     _log.info("Generated: %s", pdf_path)
     if output_dir:
         dest = str(Path(output_dir) / Path(pdf_path).name)
@@ -359,7 +378,12 @@ def _build_order_from_config(today: datetime) -> ScreamsheetOrder:
     )
 
 
-def _pick_and_run(sheets: list, output_dir: str) -> None:
+def _pick_and_run(
+    sheets: list,
+    output_dir: str,
+    subscriber_id: str | None = None,
+    today: datetime | None = None,
+) -> None:
     """Present an interactive menu, prompt for a selection, and run that one sheet."""
     print("\nAvailable screamsheets:")
     for i, (label, _) in enumerate(sheets, start=1):
@@ -375,7 +399,7 @@ def _pick_and_run(sheets: list, output_dir: str) -> None:
 
     label, factory_fn = sheets[choice]
     print()
-    _run_sheet(label, factory_fn, output_dir)
+    _run_sheet(label, factory_fn, output_dir, subscriber_id=subscriber_id, today=today)
 
 
 def main():
@@ -423,6 +447,12 @@ def main():
         default=False,
         help="Re-generate LLM summaries and overwrite the cache in SQLite.",
     )
+    parser.add_argument(
+        "--subscriber",
+        metavar="ID",
+        default=None,
+        help="Optional subscriber ID for seen-news deduplication and history logging.",
+    )
     args = parser.parse_args()
 
     from .llm.config import DEFAULT_LLM_CONFIG
@@ -466,17 +496,38 @@ def main():
                         break
                 if chosen:
                     print(f"\nRunning selected screamsheet: {chosen[0]}\n")
-                    _run_sheet(chosen[0], chosen[1], output_dir)
+                    _run_sheet(
+                        chosen[0],
+                        chosen[1],
+                        output_dir,
+                        subscriber_id=args.subscriber,
+                        today=today,
+                    )
                 else:
                     print(f"\nNo screamsheet matched '{args.single}'. Opening interactive selection...")
-                    _pick_and_run(sheets, output_dir)
+                    _pick_and_run(
+                        sheets,
+                        output_dir,
+                        subscriber_id=args.subscriber,
+                        today=today,
+                    )
             else:
-                _pick_and_run(sheets, output_dir)
+                _pick_and_run(
+                    sheets,
+                    output_dir,
+                    subscriber_id=args.subscriber,
+                    today=today,
+                )
         else:
             order = _build_order_from_config(today)
             if args.output_dir:
                 order.output = OutputOrderOptions(directory=args.output_dir)
-            run_order(order, today=today)
+            run_order(
+                order,
+                today=today,
+                subscriber_name=args.subscriber or "",
+                subscriber_id=args.subscriber,
+            )
     except FileNotFoundError as err:
         logging.getLogger(__name__).info("config.yaml not found: %s", err)
         print(f"[info] config.yaml not found ({err}). Exiting gracefully.")

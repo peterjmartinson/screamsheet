@@ -28,6 +28,8 @@ from .summarizers import (  # noqa: F401
     EmailNewsSummarizer,
     EmailImportantSummarizer,
     NewsDevelopmentJudgeSummarizer,
+    KidNewsSummarizer,
+    parse_reading_level_profile,
 )
 
 __all__ = [
@@ -47,4 +49,6 @@ __all__ = [
     "EmailNewsSummarizer",
     "EmailImportantSummarizer",
     "NewsDevelopmentJudgeSummarizer",
+    "KidNewsSummarizer",
+    "parse_reading_level_profile",
 ]

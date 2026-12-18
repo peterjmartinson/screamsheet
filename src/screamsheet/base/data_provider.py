@@ -392,13 +392,17 @@ class NewsDataProvider(DataProvider):
         source_bonuses: Optional[Dict[str, int]] = None,
         max_age_days: Optional[int] = None,
         reference_date: Optional[datetime] = None,
+        topics: Optional[List[str]] = None,
+        kid_safe: bool = False,
+        category: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Deduplicate by URL, score with authority & favorite-team boosts, and cluster into topics."""
+        """Deduplicate by URL, score with authority & favorite-team/topic boosts, and cluster into topics."""
         from ..news.clustering import TopicClusterer
         from ..news.novelty import SubscriberNewsFilter
-        from ..news.scoring import SportsNewsScorer
+        from ..news.scoring import BaseNewsScorer, SportsNewsScorer, TopicNewsScorer, is_kid_unsafe_text
 
         fallback_source = default_source
+        eff_category = (category or sport or "mlb").strip().lower()
         fresh_entries = self._filter_entries_by_age(
             entries,
             max_age_days=max_age_days,
@@ -408,6 +412,10 @@ class NewsDataProvider(DataProvider):
         deduped: List[Dict[str, Any]] = []
         seen_links: set = set()
         for entry in fresh_entries:
+            if kid_safe:
+                text_check = f"{entry.get('title', '')} {entry.get('summary', '')}"
+                if is_kid_unsafe_text(text_check):
+                    continue
             link = str(entry.get("link") or entry.get("id") or "").strip()
             if link:
                 if link in seen_links:
@@ -418,22 +426,36 @@ class NewsDataProvider(DataProvider):
         if not deduped:
             return []
 
-        scorer = SportsNewsScorer(
-            sport=sport,
-            favorite_teams=favorite_teams,
-            junk_keywords=junk_keywords,
-            source_bonuses=source_bonuses,
-        )
+        scorer: BaseNewsScorer
+        if eff_category in ("world", "science"):
+            scorer = TopicNewsScorer(
+                category=eff_category,
+                topics=topics or favorite_teams,
+                junk_keywords=junk_keywords,
+                kid_safe=kid_safe,
+                source_bonuses=source_bonuses,
+            )
+        else:
+            scorer = SportsNewsScorer(
+                sport=sport,
+                favorite_teams=favorite_teams,
+                topics=topics,
+                junk_keywords=junk_keywords,
+                kid_safe=kid_safe,
+                source_bonuses=source_bonuses,
+            )
         clusterer = TopicClusterer(
             similarity_threshold=similarity_threshold,
             scorer=scorer,
         )
         all_clusters = clusterer.cluster(deduped, top_n=None)
+        # Filter out zero-scored clusters (e.g. junk/kid-unsafe entries)
+        all_clusters = [c for c in all_clusters if c.score > 0]
         scraper_fn = getattr(self, "_scrape_article_text", None)
         selected_clusters = SubscriberNewsFilter().select_novel_clusters(
             all_clusters,
             max_articles=max_articles,
-            category=sport,
+            category=eff_category,
             body_scraper=scraper_fn if callable(scraper_fn) else None,
         )
 

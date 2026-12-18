@@ -214,6 +214,43 @@ NFL_JUNK_KEYWORDS: List[str] = [
     "prospects",
 ]
 
+SOCCER_JUNK_KEYWORDS: List[str] = [
+    "betting",
+    "how to bet",
+    "prop bet",
+    "odds, tips",
+    "fantasy",
+    "how to watch",
+    "live stream",
+    "tv channel",
+    "news and rumors today",
+    "transfer news live",
+]
+
+GENERAL_NEWS_JUNK_KEYWORDS: List[str] = [
+    "evening news",
+    "watch live",
+    "live updates:",
+    "podcast:",
+    "newsletter",
+    "in pictures:",
+    "photo gallery",
+    "crossword",
+    "wordle",
+    "horoscope",
+    "betting guide",
+]
+
+DEFAULT_CATEGORY_JUNK_KEYWORDS: Dict[str, List[str]] = {
+    "mlb": MLB_JUNK_KEYWORDS,
+    "nhl": NHL_JUNK_KEYWORDS,
+    "nfl": NFL_JUNK_KEYWORDS,
+    "soccer": SOCCER_JUNK_KEYWORDS,
+    "world": GENERAL_NEWS_JUNK_KEYWORDS,
+    "science": GENERAL_NEWS_JUNK_KEYWORDS,
+    "political": [],
+}
+
 ESPN_NFL_NEWS_API_URL: str = (
     "http://site.api.espn.com/apis/site/v2/sports/football/nfl/news"
 )
@@ -521,6 +558,177 @@ NEWS_SOURCE_CATALOG: Dict[str, NewsSourceSpec] = {
         url="https://feeds.washingtonpost.com/rss/national",
         default_bonus=0,
     ),
+    # --- International Football / Soccer ---
+    "espn_soccer": NewsSourceSpec(
+        id="espn_soccer",
+        name="ESPN FC",
+        category="soccer",
+        kind="espn_api",
+        url="https://site.api.espn.com/apis/site/v2/sports/soccer/all/news?limit=40",
+        default_bonus=15,
+    ),
+    "espn_worldcup": NewsSourceSpec(
+        id="espn_worldcup",
+        name="ESPN World Football",
+        category="soccer",
+        kind="espn_api",
+        url="https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.world/news?limit=25",
+        default_bonus=10,
+    ),
+    "espn_ucl": NewsSourceSpec(
+        id="espn_ucl",
+        name="ESPN Champions League",
+        category="soccer",
+        kind="espn_api",
+        url="https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions/news?limit=25",
+        default_bonus=10,
+    ),
+    "bbc_soccer": NewsSourceSpec(
+        id="bbc_soccer",
+        name="BBC Sport Football",
+        category="soccer",
+        kind="rss",
+        url="https://feeds.bbci.co.uk/sport/football/rss.xml",
+        default_bonus=15,
+    ),
+    "cbs_soccer": NewsSourceSpec(
+        id="cbs_soccer",
+        name="CBS Sports Golazo",
+        category="soccer",
+        kind="rss",
+        url="https://www.cbssports.com/rss/headlines/soccer/",
+        default_bonus=0,
+    ),
+    "yahoo_soccer": NewsSourceSpec(
+        id="yahoo_soccer",
+        name="Yahoo Sports Soccer",
+        category="soccer",
+        kind="rss",
+        url="https://sports.yahoo.com/soccer/rss.xml",
+        default_bonus=0,
+    ),
+    "fox_soccer": NewsSourceSpec(
+        id="fox_soccer",
+        name="Fox Sports Soccer",
+        category="soccer",
+        kind="rss",
+        url="https://api.foxsports.com/v2/content/optimized-rss?partnerKey=MB0Wehpmuj2lUhuRhQaafhBjAJqaPU244mlTDK1i&size=30&tags=fs/soccer",
+        default_bonus=0,
+    ),
+    "skysports_soccer": NewsSourceSpec(
+        id="skysports_soccer",
+        name="Sky Sports Football",
+        category="soccer",
+        kind="rss",
+        url="https://www.skysports.com/rss/12040",
+        default_bonus=0,
+    ),
+    "world_soccer_talk": NewsSourceSpec(
+        id="world_soccer_talk",
+        name="World Soccer Talk",
+        category="soccer",
+        kind="rss",
+        url="https://worldsoccertalk.com/feed/",
+        default_bonus=5,
+    ),
+    # --- World & Big Headlines ---
+    "bbc_world": NewsSourceSpec(
+        id="bbc_world",
+        name="BBC World",
+        category="world",
+        kind="rss",
+        url="https://feeds.bbci.co.uk/news/world/rss.xml",
+        default_bonus=15,
+    ),
+    "nyt_world": NewsSourceSpec(
+        id="nyt_world",
+        name="New York Times World",
+        category="world",
+        kind="rss",
+        url="https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+        default_bonus=15,
+    ),
+    "pbs_world": NewsSourceSpec(
+        id="pbs_world",
+        name="PBS NewsHour",
+        category="world",
+        kind="rss",
+        url="https://www.pbs.org/newshour/feeds/rss/world",
+        default_bonus=10,
+    ),
+    "abc_top": NewsSourceSpec(
+        id="abc_top",
+        name="ABC News",
+        category="world",
+        kind="rss",
+        url="https://abcnews.go.com/abcnews/topstories",
+        default_bonus=5,
+    ),
+    "abc_world": NewsSourceSpec(
+        id="abc_world",
+        name="ABC World News",
+        category="world",
+        kind="rss",
+        url="https://abcnews.go.com/abcnews/internationalheadlines",
+        default_bonus=5,
+    ),
+    # --- Science, Space & Technology ---
+    "nasa": NewsSourceSpec(
+        id="nasa",
+        name="NASA",
+        category="science",
+        kind="rss",
+        url="https://www.nasa.gov/feed/",
+        default_bonus=20,
+    ),
+    "nyt_science": NewsSourceSpec(
+        id="nyt_science",
+        name="New York Times Science",
+        category="science",
+        kind="rss",
+        url="https://rss.nytimes.com/services/xml/rss/nyt/Science.xml",
+        default_bonus=15,
+    ),
+    "bbc_science": NewsSourceSpec(
+        id="bbc_science",
+        name="BBC Science & Environment",
+        category="science",
+        kind="rss",
+        url="https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+        default_bonus=15,
+    ),
+    "space_com": NewsSourceSpec(
+        id="space_com",
+        name="Space.com",
+        category="science",
+        kind="rss",
+        url="https://www.space.com/feeds/all",
+        default_bonus=10,
+    ),
+    "ars_science": NewsSourceSpec(
+        id="ars_science",
+        name="Ars Technica Science",
+        category="science",
+        kind="rss",
+        url="https://feeds.arstechnica.com/arstechnica/science",
+        default_bonus=10,
+    ),
+    "sciencedaily": NewsSourceSpec(
+        id="sciencedaily",
+        name="ScienceDaily",
+        category="science",
+        kind="rss",
+        url="https://www.sciencedaily.com/rss/top/science.xml",
+        default_bonus=5,
+    ),
+    "phys_org": NewsSourceSpec(
+        id="phys_org",
+        name="Phys.org",
+        category="science",
+        kind="rss",
+        url="https://phys.org/rss-feed/breaking/",
+        default_bonus=5,
+    ),
 }
 
 
@@ -564,6 +772,66 @@ DEFAULT_SHEET_SOURCES: Dict[str, List[Union[str, Dict[str, Any]]]] = {
         "politico",
         "npr",
         "washington_post",
+    ],
+    "soccer": [
+        {"id": "espn_soccer", "bonus": 15},
+        {"id": "espn_worldcup", "bonus": 10},
+        {"id": "espn_ucl", "bonus": 10},
+        {"id": "bbc_soccer", "bonus": 15},
+        "cbs_soccer",
+        "yahoo_soccer",
+        "fox_soccer",
+        "skysports_soccer",
+        {"id": "world_soccer_talk", "bonus": 5},
+    ],
+    "soccer_news": [
+        {"id": "espn_soccer", "bonus": 15},
+        {"id": "espn_worldcup", "bonus": 10},
+        {"id": "espn_ucl", "bonus": 10},
+        {"id": "bbc_soccer", "bonus": 15},
+        "cbs_soccer",
+        "yahoo_soccer",
+        "fox_soccer",
+        "skysports_soccer",
+        {"id": "world_soccer_talk", "bonus": 5},
+    ],
+    "world": [
+        {"id": "bbc_world", "bonus": 15},
+        {"id": "nyt_world", "bonus": 15},
+        {"id": "nyt", "bonus": 15},
+        {"id": "npr", "bonus": 15},
+        {"id": "pbs_world", "bonus": 10},
+        {"id": "bbc", "bonus": 10},
+        "abc_top",
+        "abc_world",
+    ],
+    "world_news": [
+        {"id": "bbc_world", "bonus": 15},
+        {"id": "nyt_world", "bonus": 15},
+        {"id": "nyt", "bonus": 15},
+        {"id": "npr", "bonus": 15},
+        {"id": "pbs_world", "bonus": 10},
+        {"id": "bbc", "bonus": 10},
+        "abc_top",
+        "abc_world",
+    ],
+    "science": [
+        {"id": "nasa", "bonus": 20},
+        {"id": "nyt_science", "bonus": 15},
+        {"id": "bbc_science", "bonus": 15},
+        {"id": "space_com", "bonus": 10},
+        {"id": "ars_science", "bonus": 10},
+        "sciencedaily",
+        "phys_org",
+    ],
+    "science_news": [
+        {"id": "nasa", "bonus": 20},
+        {"id": "nyt_science", "bonus": 15},
+        {"id": "bbc_science", "bonus": 15},
+        {"id": "space_com", "bonus": 10},
+        {"id": "ars_science", "bonus": 10},
+        "sciencedaily",
+        "phys_org",
     ],
 }
 
@@ -765,24 +1033,54 @@ class UnifiedNewsProvider(NewsDataProvider):
         min_summary_chars_before_scrape: int = 1,
         max_age_days: Optional[int] = None,
         reference_date: Optional[datetime] = None,
+        topics: Optional[List[str]] = None,
+        kid_safe: bool = False,
+        exclude_keywords: Optional[List[str]] = None,
         **config: Any,
     ) -> None:
         super().__init__(**config)
         self.favorite_teams: List[str] = list(favorite_teams) if favorite_teams else []
+        self.topics: List[str] = [str(t).strip() for t in (topics or []) if str(t).strip()]
+        self.kid_safe: bool = bool(kid_safe)
         self.max_articles: int = max_articles
         self.category: str = (category or sport or self.DEFAULT_CATEGORY).strip().lower()
-        self.sport: str = (sport or (self.category if self.category != "political" else "mlb")).strip().lower()
-        self.default_sheet: str = default_sheet or self.DEFAULT_SHEET
-        if junk_keywords is not None:
-            self.JUNK_KEYWORDS = list(junk_keywords)
+        self.sport: str = (
+            sport
+            or (
+                self.category
+                if self.category not in ("political", "world", "science")
+                else "mlb"
+            )
+        ).strip().lower()
+        if default_sheet:
+            self.default_sheet = default_sheet
+        elif self.category in DEFAULT_SHEET_SOURCES:
+            self.default_sheet = self.category
+        elif f"{self.category}_news" in DEFAULT_SHEET_SOURCES:
+            self.default_sheet = f"{self.category}_news"
+        else:
+            self.default_sheet = self.DEFAULT_SHEET
+
+        base_junk = (
+            list(junk_keywords)
+            if junk_keywords is not None
+            else list(DEFAULT_CATEGORY_JUNK_KEYWORDS.get(self.category, self.JUNK_KEYWORDS))
+        )
+        if exclude_keywords:
+            base_junk.extend(str(k) for k in exclude_keywords if str(k).strip())
+        self.JUNK_KEYWORDS = base_junk
         self.similarity_threshold: float = (
             similarity_threshold
             if similarity_threshold is not None
             else self.SIMILARITY_THRESHOLD
         )
         self._use_requests_for_rss: bool = use_requests_for_rss
-        self._check_summary_for_junk: bool = check_summary_for_junk
-        self._min_summary_chars_before_scrape: int = min_summary_chars_before_scrape
+        self._check_summary_for_junk: bool = check_summary_for_junk or self.kid_safe or bool(exclude_keywords)
+        self._min_summary_chars_before_scrape: int = (
+            max(min_summary_chars_before_scrape, 180)
+            if self.category in ("soccer", "world", "science") and min_summary_chars_before_scrape == 1
+            else min_summary_chars_before_scrape
+        )
         self.max_age_days: Optional[int] = max_age_days
         self.reference_date: Optional[datetime] = reference_date
         self._has_custom_sources: bool = sources is not None and len(sources) > 0
@@ -1018,6 +1316,9 @@ class UnifiedNewsProvider(NewsDataProvider):
             source_bonuses=source_bonuses,
             max_age_days=self.max_age_days,
             reference_date=self.reference_date,
+            topics=self.topics,
+            kid_safe=self.kid_safe,
+            category=self.category,
         )
         return self._cached_articles_result
 
@@ -1145,9 +1446,10 @@ class UnifiedNewsProvider(NewsDataProvider):
                 )
             }
 
+            title_str = str(new_entry.get("title") or "")
             if link and len(summary) < min_chars:
                 scraped = _scrape_cached(link)
-                if scraped:
+                if scraped and self._should_accept_scraped_text(title_str, summary, scraped):
                     new_entry["summary"] = scraped
 
             if new_entry.get("reports"):
@@ -1156,10 +1458,11 @@ class UnifiedNewsProvider(NewsDataProvider):
                 for rep in new_entry["reports"]:
                     rep_copy = dict(rep)
                     rep_link = rep_copy.get("link", "")
+                    rep_title = str(rep_copy.get("title") or title_str)
                     rep_summary = rep_copy.get("summary", "") or ""
                     if rep_link and len(rep_summary) < min_chars:
                         scraped_rep = _scrape_cached(rep_link)
-                        if scraped_rep:
+                        if scraped_rep and self._should_accept_scraped_text(rep_title, rep_summary, scraped_rep):
                             rep_copy["summary"] = scraped_rep
                             reports_updated = True
                     updated_reports.append(rep_copy)
@@ -1173,6 +1476,9 @@ class UnifiedNewsProvider(NewsDataProvider):
                     ]
                     if rep_summaries:
                         new_entry["summary"] = "\n\n".join(dict.fromkeys(rep_summaries))
+
+            if self.kid_safe and self._is_junk_article(new_entry):
+                continue
 
             enriched.append({"slot": item.get("slot", "Section"), "entry": new_entry})
 
@@ -1231,15 +1537,28 @@ class UnifiedNewsProvider(NewsDataProvider):
         return entry_dict
 
     def _is_junk_article(self, entry: object) -> bool:
-        """Return True if the entry title contains any junk keyword."""
+        """Return True if the entry title contains any junk keyword (or kid-unsafe text when kid_safe=True)."""
         title: str = entry.get("title", "") if hasattr(entry, "get") else getattr(entry, "title", "")  # type: ignore[union-attr]
         title_lower = (title or "").lower()
-        return any(kw.lower() in title_lower for kw in self.JUNK_KEYWORDS)
+        if any(kw.lower() in title_lower for kw in self.JUNK_KEYWORDS):
+            return True
+        if self.kid_safe:
+            from ..news.scoring import is_kid_unsafe_text
+
+            summary: str = entry.get("summary", "") if hasattr(entry, "get") else getattr(entry, "summary", "")  # type: ignore[union-attr]
+            if is_kid_unsafe_text(f"{title or ''} {summary or ''}"):
+                return True
+        return False
 
     def _is_garbage(self, entry: object) -> bool:
         """Return True if the entry title or summary contains any junk/exclusion keyword."""
         title: str = entry.get("title", "") if hasattr(entry, "get") else getattr(entry, "title", "")  # type: ignore[union-attr]
         summary: str = entry.get("summary", "") if hasattr(entry, "get") else getattr(entry, "summary", "")  # type: ignore[union-attr]
+        if self.kid_safe:
+            from ..news.scoring import is_kid_unsafe_text
+
+            if is_kid_unsafe_text(f"{title or ''} {summary or ''}"):
+                return True
         title_lower = (title or "").lower()
         summary_lower = (summary or "").lower()
         keywords = getattr(self, "EXCLUSION_KEYWORDS", self.JUNK_KEYWORDS)
@@ -1569,8 +1888,30 @@ class UnifiedNewsProvider(NewsDataProvider):
 
     # --- Article Body Scraping ---
 
+    @staticmethod
+    def _should_accept_scraped_text(title: str, existing_summary: str, scraped: str) -> bool:
+        """Guard against overwriting a valid RSS summary with unrelated sidebar/paywall text."""
+        existing_clean = (existing_summary or "").strip()
+        scraped_clean = (scraped or "").strip()
+        if not scraped_clean:
+            return False
+        # When RSS summary was empty/tiny (<40 chars), accept any scraped body
+        if len(existing_clean) < 40:
+            return True
+        if len(scraped_clean) <= len(existing_clean):
+            return False
+        title_tokens = {
+            tok
+            for tok in re.findall(r"\b[a-z0-9]{4,}\b", (title or "").lower())
+            if tok not in {"news", "with", "from", "that", "this", "after", "over", "into", "more"}
+        }
+        if len(title_tokens) < 2:
+            return True
+        scraped_low = scraped_clean.lower()
+        return any(tok in scraped_low for tok in title_tokens)
+
     def _scrape_article_text(self, url: str) -> str:
-        """Fetch ``url`` and extract article body paragraphs."""
+        """Fetch ``url`` and extract article body paragraphs (preferring the richest matching container)."""
         if not url:
             return ""
         try:
@@ -1581,13 +1922,18 @@ class UnifiedNewsProvider(NewsDataProvider):
                 return ""
             soup = BeautifulSoup(resp.text, "html.parser")
             for selector in self._ARTICLE_SELECTORS:
-                container = soup.select_one(selector)
-                if container:
+                containers = soup.select(selector)
+                if not containers:
+                    continue
+                best_text = ""
+                for container in containers:
                     paragraphs = container.find_all("p")
                     if paragraphs:
-                        text = " ".join(p.get_text(" ", strip=True) for p in paragraphs)
-                        if text.strip():
-                            return text.strip()
+                        text = " ".join(p.get_text(" ", strip=True) for p in paragraphs).strip()
+                        if len(text) > len(best_text):
+                            best_text = text
+                if best_text:
+                    return best_text
             return ""
         except Exception:
             return ""

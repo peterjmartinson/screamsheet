@@ -7,7 +7,7 @@ import os
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Union
 
 from dotenv import load_dotenv
 from reportlab.lib.enums import TA_CENTER
@@ -51,16 +51,26 @@ class _NewsPageUnitComponent(ScreamsheetComponent):
     ) -> None:
         is_single_col = len(articles_chunk) == 1 and not schedule_items
         weight = 0.42 if len(articles_chunk) >= 2 else 0.35
+        force_back = (
+            getattr(parent, "page_slot", "front") == "back"
+            or bool(getattr(parent, "new_page", False))
+        )
         spec = ComponentLayoutSpec(
             weight=weight,
             columns=1 if is_single_col else 2,
             component_family="news",
-            max_on_front_page=2 if is_single_col else 1,
+            max_on_front_page=0 if force_back else (2 if is_single_col else 1),
             max_per_page=2 if is_single_col else 1,
             renders_own_header=False,
             preferred_top_divider=True,
         )
-        super().__init__(title=title, provider=parent.provider, date=parent.date, layout_spec=spec)
+        super().__init__(
+            title=title,
+            provider=parent.provider,
+            date=parent.date,
+            page_slot=getattr(parent, "page_slot", "front"),
+            layout_spec=spec,
+        )
         self.parent = parent
         self.data = list(articles_chunk)
         self.schedule_items = list(schedule_items) if schedule_items else []
@@ -133,11 +143,28 @@ class NewsStoryComponent(ScreamsheetComponent):
         schedule_include_all: bool = False,
         seen_story_keys: Optional[Set[str]] = None,
         date: Optional[datetime] = None,
+        reading_level: Optional[Union[str, int]] = None,
+        extra_instructions: Optional[Union[str, List[str]]] = None,
+        page_slot: str = "front",
+        new_page: bool = False,
         **kwargs: Any,
     ) -> None:
+        from ...llm.summarizers import KidNewsSummarizer, parse_reading_level_profile
+
+        raw_level = reading_level if reading_level is not None else kwargs.pop("grade_level", None)
+        self.reading_level: Optional[Union[str, int]] = raw_level
+        self.reading_profile: Optional[Dict[str, Any]] = parse_reading_level_profile(raw_level)
+        self.extra_instructions: Optional[Union[str, List[str]]] = extra_instructions
+        self.new_page: bool = bool(new_page)
+
         self.max_articles = max_articles if max_articles is not None else 4
         self.start_index = start_index
-        self._summarizer_class = summarizer_class
+        if summarizer_class is not None:
+            self._summarizer_class = summarizer_class
+        elif self.reading_profile is not None:
+            self._summarizer_class = KidNewsSummarizer
+        else:
+            self._summarizer_class = None
         self.schedule_items = list(schedule_items) if schedule_items else []
         self.schedule_title = schedule_title
         self.schedule_provider = schedule_provider
@@ -149,6 +176,7 @@ class NewsStoryComponent(ScreamsheetComponent):
             title=title,
             provider=provider,
             date=date,
+            page_slot=page_slot,
             max_articles=self.max_articles,
             start_index=start_index,
             **kwargs,
@@ -168,15 +196,26 @@ class NewsStoryComponent(ScreamsheetComponent):
             name="ArticleHeading",
             parent=self.styles["h4"],
             fontName="Helvetica-Bold",
-            fontSize=12,
+            fontSize=12.5 if (self.reading_profile and (self.reading_profile.get("grade_num") or 99) <= 3) else 12,
             spaceAfter=6,
         )
 
+        body_font_size = (
+            float(self.reading_profile["font_size"])
+            if self.reading_profile
+            else 11.0
+        )
+        body_leading = (
+            float(self.reading_profile["leading"])
+            if self.reading_profile
+            else 14.0
+        )
         self.article_text_style = ParagraphStyle(
             name="ArticleText",
             parent=self.styles["Normal"],
             fontName="Helvetica",
-            fontSize=11,
+            fontSize=body_font_size,
+            leading=body_leading,
         )
 
     def bind_screamsheet_context(self, seen_story_keys: Set[str]) -> None:
@@ -350,21 +389,35 @@ class NewsStoryComponent(ScreamsheetComponent):
                         story_data["sources"] = entry["sources"]
                     if entry.get("reports"):
                         story_data["reports"] = entry["reports"]
+                    if self.reading_profile is not None:
+                        story_data["reading_level"] = self.reading_profile["reading_level"]
+                    if self.extra_instructions:
+                        story_data["extra_instructions"] = self.extra_instructions
 
                     _llm_choice = "gemini" if summarizer.llm_gemini is not None else "grok"
                     llm_summary = summarizer.generate_summary(
                         llm_choice=_llm_choice,
                         data=story_data,
                     )
-                    word_count = len(str(llm_summary).split())
-                    logger.info("Article '%s' summarized: %d words", title[:60], word_count)
+                    display_title = title
+                    summary_body = str(llm_summary or "").strip()
+                    if self.reading_profile is not None and summary_body.upper().startswith("HEADLINE:"):
+                        lines = summary_body.splitlines()
+                        candidate_headline = lines[0].split(":", 1)[1].strip().strip('"').strip("*")
+                        remainder = "\n".join(lines[1:]).strip()
+                        if candidate_headline and remainder:
+                            display_title = candidate_headline
+                            summary_body = remainder
+
+                    word_count = len(summary_body.split())
+                    logger.info("Article '%s' summarized: %d words", display_title[:60], word_count)
 
                     summarized_articles.append(
                         {
                             "slot": article["slot"],
                             "id": story_data.get("id"),
-                            "title": title,
-                            "summary": llm_summary,
+                            "title": display_title,
+                            "summary": summary_body,
                             "link": link,
                             "source": entry.get("source"),
                             "pub_date": pub_date_str,

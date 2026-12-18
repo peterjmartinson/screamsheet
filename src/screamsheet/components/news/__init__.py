@@ -6,7 +6,12 @@ from .mlb_trade_rumors import MLBTradeRumorsComponent
 from .nfl_news import NFLNewsComponent
 from .nhl_news import NHLNewsComponent
 from .presidential import PresidentialNewsComponent
-from .unified_news import UnifiedNewsComponent
+from .unified_news import (
+    ScienceNewsComponent,
+    SoccerNewsComponent,
+    UnifiedNewsComponent,
+    WorldNewsComponent,
+)
 
 __all__ = [
     "NewsStoryComponent",
@@ -17,6 +22,9 @@ __all__ = [
     "NHLNewsComponent",
     "NFLNewsComponent",
     "UnifiedNewsComponent",
+    "SoccerNewsComponent",
+    "WorldNewsComponent",
+    "ScienceNewsComponent",
     "FrenchMLBArticlesComponent",
     "FrenchMLBLexiconComponent",
 ]

@@ -16,8 +16,9 @@ Adding a new input source
 """
 import logging
 import random
+import re
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional, Union
 
 from .base import BaseGameSummaryGenerator, ExtractedInfo
 from .config import LLMConfig, DEFAULT_LLM_CONFIG
@@ -816,5 +817,170 @@ class NewsDevelopmentJudgeSummarizer(FilePromptMixin, BaseGameSummaryGenerator):
             grok_api_key=grok_api_key,
             config=config,
         )
+
+
+_WORD_TO_GRADE: Dict[str, int] = {
+    "kindergarten": 0,
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+    "eleventh": 11,
+    "twelfth": 12,
+}
+
+
+def _ordinal_grade_label(grade: int) -> str:
+    if grade <= 0:
+        return "Kindergarten"
+    suffix = "th"
+    if grade % 100 not in (11, 12, 13):
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(grade % 10, "th")
+    return f"{grade}{suffix} grade"
+
+
+def parse_reading_level_profile(
+    reading_level: Optional[Union[str, int]],
+) -> Optional[Dict[str, Any]]:
+    """Parse a user-configurable ``reading_level`` string or integer into prompt & typography settings.
+
+    Supports inputs like ``2``, ``"2nd grade"``, ``"3rd grade"``, ``"7th grade"``,
+    ``"middle school"``, ``"high school"``, or any custom descriptor string.
+    """
+    if reading_level is None:
+        return None
+    raw = str(reading_level).strip()
+    if not raw:
+        return None
+
+    low = raw.lower()
+    grade_num: Optional[int] = None
+
+    if low.isdigit():
+        grade_num = int(low)
+    else:
+        m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\b", low)
+        if m:
+            grade_num = int(m.group(1))
+        else:
+            for word, g in _WORD_TO_GRADE.items():
+                if word in low:
+                    grade_num = g
+                    break
+            if grade_num is None:
+                if "early elementary" in low or "primary" in low:
+                    grade_num = 2
+                elif "elementary" in low:
+                    grade_num = 4
+                elif "middle school" in low or "junior high" in low:
+                    grade_num = 7
+                elif "high school" in low:
+                    grade_num = 10
+
+    display_label = _ordinal_grade_label(grade_num) if (low.isdigit() and grade_num is not None) else raw
+
+    if grade_num is not None and grade_num <= 3:
+        return {
+            "reading_level": display_label,
+            "grade_num": grade_num,
+            "target_words": "90 to 130 words",
+            "paragraph_guidance": "Break the story into 2 to 3 short, easy-to-read paragraphs of 1 to 2 sentences each.",
+            "complexity_guidance": (
+                f"- Write strictly at a {display_label} reading level using short, clear sentences (about 8 to 13 words per sentence) "
+                "and everyday words an early reader can sound out and understand.\n"
+                "- Whenever a country, sports club, tournament, or unfamiliar word comes up, explain what it is right inside the sentence in simple words.\n"
+                "- Make the story vivid, fun, and exciting to read aloud or silently at the breakfast table."
+            ),
+            "font_size": 12.5,
+            "leading": 16.5,
+        }
+
+    if grade_num is not None and grade_num <= 5:
+        return {
+            "reading_level": display_label,
+            "grade_num": grade_num,
+            "target_words": "130 to 170 words",
+            "paragraph_guidance": "Break the story into 2 to 3 clear paragraphs of 2 to 3 sentences each.",
+            "complexity_guidance": (
+                f"- Write at a {display_label} reading level with clear, active sentences and accessible vocabulary.\n"
+                "- Briefly explain any unfamiliar organizations, places, or technical terms in plain English.\n"
+                "- End by helping the reader see why this event or achievement is a big deal."
+            ),
+            "font_size": 11.5,
+            "leading": 15.0,
+        }
+
+    if grade_num is not None and grade_num <= 8:
+        return {
+            "reading_level": display_label,
+            "grade_num": grade_num,
+            "target_words": "170 to 220 words",
+            "paragraph_guidance": "Break the story into 3 crisp paragraphs of 2 to 3 sentences each.",
+            "complexity_guidance": (
+                f"- Write at a {display_label} reading level in the style of a smart youth news magazine (like The Week Junior): "
+                "sharp, informative, and never condescending.\n"
+                "- Include 1 to 2 sentences of background context early on so the reader understands the bigger picture, who the key players or institutions are, and any specialized terms.\n"
+                "- Clearly explain what happened and why people care or what might happen next."
+            ),
+            "font_size": 11.0,
+            "leading": 14.0,
+        }
+
+    return {
+        "reading_level": display_label,
+        "grade_num": grade_num,
+        "target_words": "190 to 240 words",
+        "paragraph_guidance": "Break the story into 3 logical paragraphs of 2 to 3 sentences each.",
+        "complexity_guidance": (
+            f"- Tailor vocabulary, sentence rhythm, and background context accurately to a {display_label} reading level.\n"
+            "- Explain key context and stakes clearly without jargon."
+        ),
+        "font_size": 11.0,
+        "leading": 14.0,
+    }
+
+
+class KidNewsSummarizer(FilePromptMixin, BaseGameSummaryGenerator):
+    """
+    Generates an age- and reading-level-tailored news summary for young readers.
+
+    Expected ``data`` keys
+    ----------------------
+    - ``title``          str — article headline
+    - ``summary``        str — article body / combined summary
+    - ``reading_level``  str | int — e.g. ``"2nd grade"``, ``"7th grade"``, ``3``
+    - ``extra_instructions`` str | list[str] (optional)
+    """
+
+    _PROMPT_FILE = Path("kid_news.txt")
+
+    def __init__(
+        self,
+        gemini_api_key: Optional[str] = None,
+        grok_api_key: Optional[str] = None,
+        config: LLMConfig = DEFAULT_LLM_CONFIG,
+    ) -> None:
+        BaseGameSummaryGenerator.__init__(
+            self,
+            gemini_api_key=gemini_api_key,
+            grok_api_key=grok_api_key,
+            config=config,
+        )
+
+    def _build_llm_prompt(self, data: ExtractedInfo) -> str:
+        prompt_data = dict(data)
+        profile = parse_reading_level_profile(prompt_data.get("reading_level") or "6th grade")
+        if profile:
+            prompt_data["reading_level"] = profile["reading_level"]
+            prompt_data.setdefault("target_words", profile["target_words"])
+            prompt_data.setdefault("paragraph_guidance", profile["paragraph_guidance"])
+            prompt_data.setdefault("complexity_guidance", profile["complexity_guidance"])
+        return super()._build_llm_prompt(prompt_data)
 
 

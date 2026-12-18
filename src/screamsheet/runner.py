@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from .components import ComponentRegistry
 from .factory import ScreamsheetFactory
+from .news.novelty import NoUnseenNewsError, subscriber_news_session
 from .order import (
     BriefingOrderOptions,
     ComponentSpec,
@@ -584,6 +585,7 @@ def run_order(
     order: ScreamsheetOrder,
     today: datetime | None = None,
     subscriber_name: str = "",
+    subscriber_id: str | None = None,
 ) -> ScreamsheetResult:
     """Generate all sheets specified in *order*.
 
@@ -592,9 +594,12 @@ def run_order(
                Fields set to ``None`` are skipped.
         today: Treat this datetime as "today".  Defaults to ``datetime.now()``.
         subscriber_name: Label embedded in the returned result for reporting.
+        subscriber_id: Canonical subscriber slug (e.g. YAML stem ``"isaac"``) used to
+               filter and record per-subscriber seen news stories. When ``None`` or
+               empty (standalone CLI runs), DB seen-story tracking is disabled.
 
     Returns:
-        A ``ScreamsheetResult`` describing what was generated and any errors.
+        A ``ScreamsheetResult`` describing what was generated, skipped, and any errors.
         Per-sheet exceptions are caught; the sheet is added to errors and the
         loop continues.
     """
@@ -624,10 +629,18 @@ def run_order(
             )
             continue
         try:
-            pdf_path = _REGISTRY[f.name](options, today, today_str, output_dir)
+            with subscriber_news_session(
+                subscriber_id=subscriber_id,
+                sheet_type=f.name,
+                reference_date=today,
+            ):
+                pdf_path = _REGISTRY[f.name](options, today, today_str, output_dir)
             logger.info("Generated: %s", pdf_path)
             result.sheets_generated.append(Path(pdf_path).name)
             result.options_summary[f.name] = _options_summary_entry(f.name, options)
+        except NoUnseenNewsError as exc:
+            logger.info("Sheet '%s' skipped (no unseen news): %s", f.name, exc)
+            result.sheets_skipped.append(f"{f.name}: no unseen or updated news stories")
         except Exception as exc:
             logger.error("Sheet '%s' failed: %s", f.name, exc)
             result.errors.append(f"{f.name}: {exc}")
@@ -635,10 +648,18 @@ def run_order(
     for custom_opts in order.custom_sheets or []:
         key = custom_opts.sheet_key or "custom"
         try:
-            pdf_path = _run_custom_sheet(custom_opts, today, today_str, output_dir)
+            with subscriber_news_session(
+                subscriber_id=subscriber_id,
+                sheet_type=key,
+                reference_date=today,
+            ):
+                pdf_path = _run_custom_sheet(custom_opts, today, today_str, output_dir)
             logger.info("Generated custom sheet '%s': %s", key, pdf_path)
             result.sheets_generated.append(Path(pdf_path).name)
             result.options_summary[key] = [spec.type for spec in custom_opts.components]
+        except NoUnseenNewsError as exc:
+            logger.info("Custom sheet '%s' skipped (no unseen news): %s", key, exc)
+            result.sheets_skipped.append(f"{key}: no unseen or updated news stories")
         except Exception as exc:
             logger.error("Custom sheet '%s' failed: %s", key, exc)
             result.errors.append(f"{key}: {exc}")

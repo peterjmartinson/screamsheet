@@ -27,6 +27,7 @@ from .summarizers import (  # noqa: F401
     NFLNewsSummarizer,
     EmailNewsSummarizer,
     EmailImportantSummarizer,
+    NewsDevelopmentJudgeSummarizer,
 )
 
 __all__ = [
@@ -45,4 +46,5 @@ __all__ = [
     "NFLNewsSummarizer",
     "EmailNewsSummarizer",
     "EmailImportantSummarizer",
+    "NewsDevelopmentJudgeSummarizer",
 ]

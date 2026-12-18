@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ._nhl_db_shared import get_db_path
 from .llm_cache_db import purge_expired_cache
+from .news_history_db import purge_old_news_history
 from .nhl_teams_sync import full_sync_canonical_teams, full_sync_teams
 from .nhl_players_sync import full_sync as full_sync_players
 from .mlb_teams_sync import full_sync as mlb_full_sync
@@ -74,6 +75,7 @@ def main() -> None:
     ok &= _run("soccer_catalog_synced",        sync_soccer_leagues_from_api, db)
     ok &= _run("soccer_teams_synced",          sync_soccer_teams_from_api,   db)
     ok &= _run("llm_cache_purged",             purge_expired_cache,       db, allow_zero=True)
+    ok &= _run("news_history_purged",          purge_old_news_history,    db, allow_zero=True)
     ok &= _run("weather_raw_cache_purged",     purge_expired_weather_raw_cache, db, allow_zero=True)
     ok &= _run("markdown_cache_purged",        lambda: purge_expired_markdown(), db, allow_zero=True)
     ok &= _run("nhl_teams_legacy_upserted",    full_sync_teams,           db)

@@ -312,6 +312,74 @@ class NewsDataProvider(DataProvider):
         """Fetch and return news articles for this provider."""
         pass
 
+    def _filter_entries_by_age(
+        self,
+        entries: List[Dict[str, Any]],
+        max_age_days: Optional[int] = None,
+        reference_date: Optional[datetime] = None,
+    ) -> List[Dict[str, Any]]:
+        """Drop entries whose publication timestamp is older than *max_age_days* before *reference_date*."""
+        from datetime import timedelta, timezone
+        from email.utils import parsedate_to_datetime
+        from ..news.novelty import get_active_news_session
+
+        eff_max_days = max_age_days if max_age_days is not None else getattr(self, "max_age_days", None)
+        eff_ref = reference_date if reference_date is not None else getattr(self, "reference_date", None)
+
+        session = get_active_news_session()
+        if eff_ref is None and session is not None and session.reference_date is not None:
+            eff_ref = session.reference_date
+
+        # Apply default 7-day sports RSS age guard whenever a reference date or explicit max_age_days exists
+        if eff_max_days is None and eff_ref is not None:
+            eff_max_days = 7
+
+        if eff_max_days is None or eff_max_days <= 0:
+            return entries
+
+        now_ref = eff_ref or datetime.now(timezone.utc)
+        if now_ref.tzinfo is None:
+            now_ref = now_ref.replace(tzinfo=timezone.utc)
+        else:
+            now_ref = now_ref.astimezone(timezone.utc)
+
+        cutoff = now_ref - timedelta(days=eff_max_days)
+        kept: List[Dict[str, Any]] = []
+
+        for entry in entries:
+            pub_dt: Optional[datetime] = None
+            pub_raw = entry.get("published")
+            pub_parsed = entry.get("published_parsed")
+
+            if isinstance(pub_raw, datetime):
+                pub_dt = (
+                    pub_raw.astimezone(timezone.utc)
+                    if pub_raw.tzinfo is not None
+                    else pub_raw.replace(tzinfo=timezone.utc)
+                )
+            elif pub_parsed is not None and hasattr(pub_parsed, "__getitem__"):
+                try:
+                    pub_dt = datetime(*pub_parsed[:6], tzinfo=timezone.utc)
+                except Exception:
+                    pub_dt = None
+            elif isinstance(pub_raw, str) and pub_raw.strip():
+                s = pub_raw.strip()
+                try:
+                    dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                    pub_dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    try:
+                        dt = parsedate_to_datetime(s)
+                        pub_dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                    except Exception:
+                        pub_dt = None
+
+            if pub_dt is not None and pub_dt < cutoff:
+                continue
+            kept.append(entry)
+
+        return kept
+
     def _score_and_cluster_entries(
         self,
         entries: List[Dict[str, Any]],
@@ -322,16 +390,24 @@ class NewsDataProvider(DataProvider):
         similarity_threshold: float = 0.68,
         default_source: str = "",
         source_bonuses: Optional[Dict[str, int]] = None,
+        max_age_days: Optional[int] = None,
+        reference_date: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
         """Deduplicate by URL, score with authority & favorite-team boosts, and cluster into topics."""
         from ..news.clustering import TopicClusterer
+        from ..news.novelty import SubscriberNewsFilter
         from ..news.scoring import SportsNewsScorer
 
         fallback_source = default_source
+        fresh_entries = self._filter_entries_by_age(
+            entries,
+            max_age_days=max_age_days,
+            reference_date=reference_date,
+        )
 
         deduped: List[Dict[str, Any]] = []
         seen_links: set = set()
-        for entry in entries:
+        for entry in fresh_entries:
             link = str(entry.get("link") or entry.get("id") or "").strip()
             if link:
                 if link in seen_links:
@@ -352,7 +428,14 @@ class NewsDataProvider(DataProvider):
             similarity_threshold=similarity_threshold,
             scorer=scorer,
         )
-        selected_clusters = clusterer.cluster(deduped, top_n=max_articles)
+        all_clusters = clusterer.cluster(deduped, top_n=None)
+        scraper_fn = getattr(self, "_scrape_article_text", None)
+        selected_clusters = SubscriberNewsFilter().select_novel_clusters(
+            all_clusters,
+            max_articles=max_articles,
+            category=sport,
+            body_scraper=scraper_fn if callable(scraper_fn) else None,
+        )
 
         output: List[Dict[str, Any]] = []
         for i, cluster in enumerate(selected_clusters):

@@ -763,6 +763,8 @@ class UnifiedNewsProvider(NewsDataProvider):
         use_requests_for_rss: bool = False,
         check_summary_for_junk: bool = False,
         min_summary_chars_before_scrape: int = 1,
+        max_age_days: Optional[int] = None,
+        reference_date: Optional[datetime] = None,
         **config: Any,
     ) -> None:
         super().__init__(**config)
@@ -781,8 +783,11 @@ class UnifiedNewsProvider(NewsDataProvider):
         self._use_requests_for_rss: bool = use_requests_for_rss
         self._check_summary_for_junk: bool = check_summary_for_junk
         self._min_summary_chars_before_scrape: int = min_summary_chars_before_scrape
+        self.max_age_days: Optional[int] = max_age_days
+        self.reference_date: Optional[datetime] = reference_date
         self._has_custom_sources: bool = sources is not None and len(sources) > 0
         self._article_cache: Dict[Optional[str], List[Dict]] = {}
+        self._cached_articles_result: Optional[List[Dict]] = None
 
         self.resolved_sources: List[ResolvedNewsSource] = resolve_news_sources(
             sources=sources,
@@ -803,6 +808,9 @@ class UnifiedNewsProvider(NewsDataProvider):
 
     def get_articles(self) -> List[Dict]:
         """Fetch, score, and cluster articles across all configured sources."""
+        if self._cached_articles_result is not None:
+            return self._cached_articles_result
+
         active_sources = self._get_active_sources()
         source_bonuses = self._get_source_bonuses(active_sources)
         all_entries: List[Dict[str, Any]] = []
@@ -966,6 +974,11 @@ class UnifiedNewsProvider(NewsDataProvider):
                         if hasattr(raw_entry, "get")
                         else getattr(raw_entry, "published_parsed", None)
                     )
+                    pub_raw = (
+                        (raw_entry.get("published") or raw_entry.get("updated") or "")
+                        if hasattr(raw_entry, "get")
+                        else getattr(raw_entry, "published", "")
+                    )
                     rss_dict: Dict[str, Any] = {
                         "title": title,
                         "link": link,
@@ -979,19 +992,22 @@ class UnifiedNewsProvider(NewsDataProvider):
                             rss_dict["published"] = datetime(*pub_parsed[:6], tzinfo=timezone.utc)
                         except Exception:
                             pass
+                    elif pub_raw:
+                        rss_dict["published"] = pub_raw
                     if matched_team:
                         rss_dict["team_tag"] = matched_team
                     all_entries.append(rss_dict)
 
         if self.category == "political":
-            return self._score_and_cluster_political_entries(
+            self._cached_articles_result = self._score_and_cluster_political_entries(
                 entries=all_entries,
                 source_bonuses=source_bonuses,
             )
+            return self._cached_articles_result
 
         default_source = active_sources[0].name if active_sources else ""
 
-        return self._score_and_cluster_entries(
+        self._cached_articles_result = self._score_and_cluster_entries(
             entries=all_entries,
             sport=self.sport,
             favorite_teams=[str(t) for t in self.favorite_teams],
@@ -1000,7 +1016,10 @@ class UnifiedNewsProvider(NewsDataProvider):
             similarity_threshold=self.similarity_threshold,
             default_source=default_source,
             source_bonuses=source_bonuses,
+            max_age_days=self.max_age_days,
+            reference_date=self.reference_date,
         )
+        return self._cached_articles_result
 
     def _score_and_cluster_political_entries(
         self,
@@ -1009,6 +1028,7 @@ class UnifiedNewsProvider(NewsDataProvider):
     ) -> List[Dict[str, Any]]:
         """Score and cluster political entries using PoliticalNewsScorer and TopicClusterer."""
         from ..news.clustering import TopicClusterer
+        from ..news.novelty import SubscriberNewsFilter
         from ..news.scoring import ClusterScorer, PoliticalNewsScorer
 
         if not entries:
@@ -1044,7 +1064,13 @@ class UnifiedNewsProvider(NewsDataProvider):
             scorer=scorer,
             cluster_scorer=ClusterScorer(),
         )
-        clusters = clusterer.cluster(deduped, top_n=self.max_articles)
+        all_clusters = clusterer.cluster(deduped, top_n=None)
+        clusters = SubscriberNewsFilter().select_novel_clusters(
+            all_clusters,
+            max_articles=self.max_articles,
+            category="political",
+            body_scraper=self._scrape_article_text,
+        )
 
         result: List[Dict[str, Any]] = []
         for i, cluster in enumerate(clusters):
@@ -1181,9 +1207,14 @@ class UnifiedNewsProvider(NewsDataProvider):
             else getattr(raw_entry, "summary", "")
         )
         pub_parsed = (
-            raw_entry.get("published_parsed")
+            (raw_entry.get("published_parsed") or raw_entry.get("updated_parsed"))
             if hasattr(raw_entry, "get")
             else getattr(raw_entry, "published_parsed", None)
+        )
+        pub_raw = (
+            (raw_entry.get("published") or raw_entry.get("updated") or "")
+            if hasattr(raw_entry, "get")
+            else getattr(raw_entry, "published", "")
         )
         entry_dict: Dict[str, Any] = {
             "title": title,
@@ -1193,6 +1224,8 @@ class UnifiedNewsProvider(NewsDataProvider):
             "source": source_name,
             "source_bonus": source_bonus,
         }
+        if pub_raw:
+            entry_dict["published"] = pub_raw
         if team_tag:
             entry_dict["team_tag"] = team_tag
         return entry_dict

@@ -125,17 +125,49 @@ class CustomScreamsheet(BaseScreamsheet):
 
     def _expand_components_for_packing(self) -> List[ScreamsheetComponent]:
         """Bind sheet-level deduplication state and expand any multi-chunk components."""
+        from ..news.novelty import NoUnseenNewsError
+        from .news.base import NewsStoryComponent
+        from .news.french_mlb import FrenchMLBArticlesComponent
+        from .weather import WeatherComponent
+
         expanded: List[ScreamsheetComponent] = []
+        has_news_component = False
+        has_any_news_articles = False
+        has_other_substantive_component = False
+
         for comp in self.components:
             if hasattr(comp, "bind_screamsheet_context"):
                 comp.bind_screamsheet_context(seen_story_keys=self.seen_story_keys)
+
+            is_news = isinstance(comp, (NewsStoryComponent, FrenchMLBArticlesComponent))
+            is_weather = isinstance(comp, WeatherComponent)
+            if is_news:
+                has_news_component = True
+
             if not comp.has_content():
                 continue
+
+            if isinstance(comp, NewsStoryComponent):
+                if comp.data:
+                    has_any_news_articles = True
+            elif isinstance(comp, FrenchMLBArticlesComponent):
+                if getattr(comp.data, "lane_a", "") or getattr(comp.data, "lane_b", ""):
+                    has_any_news_articles = True
+            elif not is_weather:
+                has_other_substantive_component = True
+
             if hasattr(comp, "expand_page_units"):
                 units = comp.expand_page_units()
                 expanded.extend(u for u in units if u.has_content())
             else:
                 expanded.append(comp)
+
+        if has_news_component and not has_any_news_articles and not has_other_substantive_component:
+            raise NoUnseenNewsError(
+                f"Screamsheet '{self.get_title()}' has no content to display "
+                "(no unseen or updated news articles available)"
+            )
+
         return expanded
 
     @classmethod

@@ -43,6 +43,21 @@ from .llm_cache_db import (
     purge_expired_cache as llm_cache_purge_expired,
     save_cached_response as llm_cache_save,
 )
+from .news_history_db import (
+    DEFAULT_LOOKBACK_DAYS as NEWS_HISTORY_LOOKBACK_DAYS,
+    DEFAULT_RETENTION_DAYS as NEWS_HISTORY_RETENTION_DAYS,
+    SeenNewsRecord,
+    canonicalize_news_url,
+    clear_news_history,
+    compute_story_fingerprint,
+    get_news_history_stats,
+    get_subscriber_seen_stories,
+    init_news_history_db,
+    normalize_news_title,
+    normalize_subscriber_id,
+    purge_old_news_history,
+    record_subscriber_seen_stories,
+)
 from .weather_cache_db import (
     CachedFetchResult,
     fetch_with_cache,
@@ -150,6 +165,20 @@ __all__ = [
     "llm_cache_purge_expired",
     "llm_cache_clear",
     "llm_cache_stats",
+    # Per-subscriber news history
+    "NEWS_HISTORY_LOOKBACK_DAYS",
+    "NEWS_HISTORY_RETENTION_DAYS",
+    "SeenNewsRecord",
+    "canonicalize_news_url",
+    "normalize_news_title",
+    "normalize_subscriber_id",
+    "compute_story_fingerprint",
+    "init_news_history_db",
+    "get_subscriber_seen_stories",
+    "record_subscriber_seen_stories",
+    "purge_old_news_history",
+    "clear_news_history",
+    "get_news_history_stats",
     # Weather data cache
     "CachedFetchResult",
     "init_weather_cache_db",

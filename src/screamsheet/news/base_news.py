@@ -66,3 +66,42 @@ class NewsScreamsheet(BaseScreamsheet):
         """
         pass
 
+    def generate(self) -> str:
+        """Generate the news screamsheet PDF, suppressing generation if zero news stories exist."""
+        from ..components.news.base import NewsStoryComponent
+        from ..components.news.french_mlb import FrenchMLBArticlesComponent
+        from .novelty import NoUnseenNewsError
+
+        self.sections = self.build_sections()
+
+        news_story_sections = [
+            sec for sec in self.sections if isinstance(sec, NewsStoryComponent)
+        ]
+        french_sections = [
+            sec for sec in self.sections if isinstance(sec, FrenchMLBArticlesComponent)
+        ]
+
+        if news_story_sections:
+            for sec in news_story_sections:
+                if sec.data is None:
+                    sec.fetch_data()
+            if not any(bool(sec.data) for sec in news_story_sections):
+                raise NoUnseenNewsError(
+                    f"Screamsheet '{self.get_title()}' has no content to display "
+                    "(no unseen or updated news articles available)"
+                )
+        elif french_sections:
+            for f_sec in french_sections:
+                if f_sec.data is None:
+                    f_sec.fetch_data()
+            if not any(
+                bool(getattr(f_sec.data, "lane_a", "") or getattr(f_sec.data, "lane_b", ""))
+                for f_sec in french_sections
+            ):
+                raise NoUnseenNewsError(
+                    f"Screamsheet '{self.get_title()}' has no content to display "
+                    "(no unseen or updated news articles available)"
+                )
+
+        return super().generate()
+

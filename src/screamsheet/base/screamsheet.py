@@ -271,9 +271,10 @@ class BaseScreamsheet(ABC):
         Returns:
             Path to the generated PDF file
         """
-        # Build all sections
+        # Build all sections (reuse pre-built sections if subclass already built & validated them)
         logger.info("Building sections for %s", self.get_title())
-        self.sections = self.build_sections()
+        if not self.sections:
+            self.sections = self.build_sections()
         logger.info("Sections built: %d total", len(self.sections))
         
         front_content: List = []

@@ -21,10 +21,22 @@ def _fetch_french_mlb_content(
     favorite_teams: Optional[List[str]] = None,
     grok_api_key: Optional[str] = None,
 ) -> FrenchMLBContent:
+    from ...news.novelty import NoUnseenNewsError, get_active_news_session
+
     scraper = FrenchMLBScraperProvider(favorite_teams=favorite_teams or [])
     articles = scraper.get_articles()
+    session = get_active_news_session()
+    if not articles and session is not None and session.is_active:
+        raise NoUnseenNewsError(
+            "French MLB News has no content to display (no unseen or updated news articles available)"
+        )
     content_provider = FrenchMLBContentProvider(grok_api_key=grok_api_key or os.getenv("GROK_API_KEY"))
-    return content_provider.generate(articles)
+    content = content_provider.generate(articles)
+    if session is not None and session.is_active:
+        rendered_text = f"{content.lane_a or ''}\n\n{content.lane_b or ''}".strip()
+        for art in articles:
+            session.mark_rendered(art, rendered_summary=rendered_text, category="mlb")
+    return content
 
 
 @ComponentRegistry.register("french_mlb_articles")

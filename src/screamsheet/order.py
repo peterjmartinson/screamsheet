@@ -314,6 +314,7 @@ class ScreamsheetResult:
     sheets_generated: list[str] = field(default_factory=list)
     options_summary: dict[str, list[str]] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    sheets_skipped: list[str] = field(default_factory=list)
 
 
 _RESERVED_COMPONENT_KEYS: frozenset[str] = frozenset(

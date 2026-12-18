@@ -227,6 +227,33 @@ class NewsStoryComponent(ScreamsheetComponent):
         except Exception as e:
             logger.warning("Failed to fetch broadcast schedule for '%s': %s", self.title, e)
 
+    def _record_rendered_in_session(
+        self,
+        raw_articles: List[dict],
+        rendered_articles: List[dict],
+    ) -> None:
+        """Stage actually-selected and rendered articles in the active SubscriberNewsSession."""
+        from ...news.novelty import get_active_news_session
+
+        session = get_active_news_session()
+        if session is None or not session.is_active:
+            return
+        cat = str(
+            getattr(self.provider, "category", None)
+            or getattr(self, "category", None)
+            or getattr(self.provider, "sport", None)
+            or ""
+        )
+        for idx, raw_art in enumerate(raw_articles):
+            rendered_sum = ""
+            if idx < len(rendered_articles):
+                rendered_sum = str(rendered_articles[idx].get("summary") or "")
+            session.mark_rendered(
+                raw_art,
+                rendered_summary=rendered_sum,
+                category=cat,
+            )
+
     def fetch_data(self) -> None:
         """Fetch articles from the provider, deduplicate, and generate LLM summaries."""
         self._resolve_lazy_schedule()
@@ -254,6 +281,7 @@ class NewsStoryComponent(ScreamsheetComponent):
 
             summarized_slice = self._generate_summaries(articles_slice, summarizer)
             self.data = summarized_slice
+            self._record_rendered_in_session(articles_slice, self.data)
             logger.info("Section '%s' fetched %d articles", self.title, len(self.data))
         except Exception as e:
             logger.error("Error generating article summaries: %s", e)
@@ -286,6 +314,7 @@ class NewsStoryComponent(ScreamsheetComponent):
                     )
 
                 self.data = fallback
+                self._record_rendered_in_session(articles_slice, self.data)
             except Exception:
                 self.data = []
 

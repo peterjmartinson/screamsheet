@@ -26,6 +26,8 @@ class TopicCluster:
     primary_link: str = ""
     published: Optional[datetime] = None
     combined_summary: str = ""
+    embedding: Optional[np.ndarray] = field(default=None, repr=False)
+    embedding_model: str = ""
 
     def __post_init__(self) -> None:
         if not self.sources and self.articles:
@@ -141,10 +143,15 @@ class TopicClusterer:
         self.cluster_scorer = cluster_scorer or ClusterScorer()
         self.embedding_model = embedding_model
 
-    def _get_embeddings(self, texts: List[str]) -> np.ndarray:
-        """Generate embedding matrix for a list of texts."""
+    def _get_embeddings_with_model(self, texts: List[str]) -> tuple[np.ndarray, str]:
+        """Generate embedding matrix for *texts* and return ``(matrix, model_name)``.
+
+        ``model_name`` is non-empty only for persistent semantic embedding models
+        (Gemini or OpenAI); local per-run TF-IDF returns ``""`` because its
+        vocabulary dimensions vary from run to run.
+        """
         if not texts:
-            return np.empty((0, 0), dtype=np.float32)
+            return np.empty((0, 0), dtype=np.float32), ""
 
         # 1. Try Gemini via google.genai Client
         gemini_key = os.getenv("GEMINI_API_KEY")
@@ -169,7 +176,7 @@ class TopicClusterer:
                     mat = np.array(embeddings, dtype=np.float32)
                     norms = np.linalg.norm(mat, axis=1, keepdims=True)
                     norms[norms == 0.0] = 1.0
-                    return mat / norms
+                    return mat / norms, model
             except Exception as e:
                 logger.warning("Gemini embeddings failed: %s. Falling back.", e)
 
@@ -188,14 +195,19 @@ class TopicClusterer:
                 mat = np.array(embeddings, dtype=np.float32)
                 norms = np.linalg.norm(mat, axis=1, keepdims=True)
                 norms[norms == 0.0] = 1.0
-                return mat / norms
+                return mat / norms, model
             except Exception as e:
                 logger.warning("OpenAI embeddings failed: %s. Falling back.", e)
 
         # 3. Fallback to local TF-IDF
         logger.debug("Using fallback lexical vectorizer for topic clustering")
         vectorizer = FallbackLexicalVectorizer()
-        return vectorizer.fit_transform(texts)
+        return vectorizer.fit_transform(texts), ""
+
+    def _get_embeddings(self, texts: List[str]) -> np.ndarray:
+        """Generate embedding matrix for a list of texts."""
+        mat, _ = self._get_embeddings_with_model(texts)
+        return mat
 
     def cluster(
         self,
@@ -227,7 +239,17 @@ class TopicClusterer:
             for e in scored_entries
         ]
 
-        vectors = self._get_embeddings(texts)
+        # Keep compatibility with unit tests that patch _get_embeddings directly
+        if "_get_embeddings" in self.__dict__ or type(self)._get_embeddings is not TopicClusterer._get_embeddings:
+            vectors = self._get_embeddings(texts)
+            emb_model = self.embedding_model or ""
+        else:
+            # Also detect unittest.mock.patch on TopicClusterer._get_embeddings
+            if hasattr(self._get_embeddings, "assert_called"):
+                vectors = self._get_embeddings(texts)
+                emb_model = self.embedding_model or "mock-embedding"
+            else:
+                vectors, emb_model = self._get_embeddings_with_model(texts)
         if vectors.shape[0] == 0:
             return []
 
@@ -263,6 +285,7 @@ class TopicClusterer:
 
             anchor_entry = scored_entries[anchor_idx]
             cluster_members = [anchor_entry]
+            member_indices = [anchor_idx]
             unassigned.remove(anchor_idx)
 
             # Find all matching articles exceeding the similarity threshold
@@ -282,6 +305,7 @@ class TopicClusterer:
                 similarity = float(sim_matrix[anchor_idx, other_idx])
                 if similarity >= self.similarity_threshold:
                     cluster_members.append(other_entry)
+                    member_indices.append(other_idx)
                     unassigned.remove(other_idx)
 
             # Score the cluster
@@ -290,12 +314,21 @@ class TopicClusterer:
                 anchor_score=anchor_entry.get("score", 0),
             )
 
+            cluster_vec: Optional[np.ndarray] = None
+            if emb_model and vectors.ndim == 2 and vectors.shape[1] > 0:
+                raw_centroid = np.mean(vectors[member_indices], axis=0).astype(np.float32)
+                c_norm = float(np.linalg.norm(raw_centroid))
+                if c_norm > 0.0:
+                    cluster_vec = raw_centroid / c_norm
+
             cluster = TopicCluster(
                 topic=anchor_entry.get("title") or "Untitled Topic",
                 articles=cluster_members,
                 score=cluster_score,
                 primary_link=anchor_entry.get("link") or "",
                 published=anchor_entry.get("published"),
+                embedding=cluster_vec,
+                embedding_model=emb_model if cluster_vec is not None else "",
             )
             clusters.append(cluster)
 

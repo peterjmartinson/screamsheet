@@ -1,11 +1,13 @@
 """Two-column Agenda component for the Morning Briefing screamsheet."""
 from __future__ import annotations
 
+import html
 import logging
 import re
 import zoneinfo
 from datetime import date as dt_date, datetime, time as dt_time, timedelta
 from typing import Any, Dict, List, Optional, Union
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -261,6 +263,55 @@ def convert_accessory_to_eastern(
     )
 
 
+_AUTO_FOOTER_RE = re.compile(r"^(?:-::~:~::~|_{6,}|─{6,}|-{6,}\s*Join\b)", re.IGNORECASE)
+_REMEMBER_LINE_RE = re.compile(r"^\s*(?:[•\-\*]\s*)?remember\s*:\s*(.*)$", re.IGNORECASE)
+_LEADING_BULLET_RE = re.compile(r"^(?:[•\-\*]\s+)")
+
+
+def _normalize_description_text(raw: str) -> str:
+    """Convert Google Calendar HTML or plain text into clean newline-delimited plain text."""
+    text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"</(?:p|div|ul|ol|li|tr|h[1-6]|blockquote)>",
+        "\n",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"<li(?:\s[^<>]*)?>", "\n• ", text, flags=re.IGNORECASE)
+    text = re.sub(r"</?[a-zA-Z][a-zA-Z0-9]*(?:\s[^<>]*)?>", "", text)
+    return html.unescape(text).replace("\xa0", " ")
+
+
+def extract_remember_notes(description: Optional[str]) -> List[str]:
+    """Extract note lines following a case-insensitive 'Remember:' marker line."""
+    if not description or not isinstance(description, str):
+        return []
+
+    lines = _normalize_description_text(description).split("\n")
+    notes: List[str] = []
+    capturing = False
+    for line in lines:
+        if not capturing:
+            m = _REMEMBER_LINE_RE.match(line)
+            if m:
+                capturing = True
+                inline = _LEADING_BULLET_RE.sub("", m.group(1).strip()).strip()
+                if inline:
+                    notes.append(inline)
+        else:
+            stripped = line.strip()
+            if _AUTO_FOOTER_RE.match(stripped):
+                break
+            if not stripped:
+                continue
+            cleaned = _LEADING_BULLET_RE.sub("", stripped).strip()
+            if cleaned:
+                notes.append(cleaned)
+
+    return notes
+
+
 def parse_due_date(due: Any) -> Optional[dt_date]:
     if not due:
         return None
@@ -483,6 +534,15 @@ class AgendaComponent(ScreamsheetComponent):
             leading=10.5,
             textColor=colors.black,
         )
+        self._remember_style = ParagraphStyle(
+            "ColRemember",
+            parent=base["Normal"],
+            fontName="Helvetica",
+            fontSize=8.5,
+            leading=10.5,
+            leftIndent=8,
+            textColor=colors.black,
+        )
         self._empty_style = ParagraphStyle(
             "ColEmpty",
             parent=base["Normal"],
@@ -541,6 +601,21 @@ class AgendaComponent(ScreamsheetComponent):
     def has_content(self) -> bool:
         return True
 
+    @staticmethod
+    def _format_remember_paragraph_html(notes: List[str]) -> str:
+        if len(notes) == 1:
+            return f"<b>Remember:</b> {xml_escape(notes[0])}"
+        bullets = "<br/>".join(f"&bull; {xml_escape(n)}" for n in notes)
+        return f"<b>Remember:</b><br/>{bullets}"
+
+    @staticmethod
+    def _format_remember_markdown_lines(notes: List[str]) -> List[str]:
+        if not notes:
+            return []
+        if len(notes) == 1:
+            return [f"**Remember:** {notes[0]}"]
+        return ["**Remember:**", *[f"- {n}" for n in notes]]
+
     def _render_events_block(
         self,
         events: List[Dict[str, Any]],
@@ -576,6 +651,7 @@ class AgendaComponent(ScreamsheetComponent):
                     source_tz=source_tz,
                     target_tz=self._target_tz,
                 )
+                remember_notes = extract_remember_notes(ev.get("description"))
 
                 line_text = f"<b>{converted_time}</b> - {title}"
                 flowables.append(Paragraph(line_text, self._item_style))
@@ -583,6 +659,10 @@ class AgendaComponent(ScreamsheetComponent):
                 if accessory:
                     acc_clean = accessory.replace("\n", " &bull; ")
                     flowables.append(Paragraph(f"<i>{acc_clean}</i>", self._accessory_style))
+                if remember_notes:
+                    flowables.append(
+                        Paragraph(self._format_remember_paragraph_html(remember_notes), self._remember_style)
+                    )
                 flowables.append(Spacer(1, 1.5))
         return flowables
 
@@ -841,6 +921,14 @@ class AgendaComponent(ScreamsheetComponent):
 
                         line_text = f"<b>{converted_time}</b> - {title}{acc_part}"
                         flowables.append(Paragraph(line_text, self._item_style))
+                        remember_notes = extract_remember_notes(ev.get("description"))
+                        if remember_notes:
+                            flowables.append(
+                                Paragraph(
+                                    self._format_remember_paragraph_html(remember_notes),
+                                    self._remember_style,
+                                )
+                            )
                         flowables.append(Spacer(1, 1))
 
                 flowables.append(Spacer(1, 3))
@@ -976,6 +1064,7 @@ class AgendaComponent(ScreamsheetComponent):
                 if accessory:
                     acc_clean = accessory.replace("\n", " • ")
                     lines.append(f"_{acc_clean}_")
+                lines.extend(self._format_remember_markdown_lines(extract_remember_notes(ev.get("description"))))
             lines.append("")
 
         ref_d = today_dt.date() if isinstance(today_dt, datetime) else today_dt
@@ -1029,6 +1118,9 @@ class AgendaComponent(ScreamsheetComponent):
                     if accessory:
                         acc_clean = accessory.replace("\n", " • ")
                         lines.append(f"_{acc_clean}_")
+                    lines.extend(
+                        self._format_remember_markdown_lines(extract_remember_notes(ev.get("description")))
+                    )
                 lines.append("")
 
             lines.append("---\n")
@@ -1079,6 +1171,9 @@ class AgendaComponent(ScreamsheetComponent):
                         )
                         acc_str = f" ({accessory.replace(chr(10), ' ')})" if accessory else ""
                         lines.append(f"{c_time} - {title}{acc_str}")
+                        lines.extend(
+                            self._format_remember_markdown_lines(extract_remember_notes(ev.get("description")))
+                        )
                     lines.append("")
 
         return "\n".join(lines)

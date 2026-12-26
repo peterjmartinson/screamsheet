@@ -1534,6 +1534,121 @@ def test_calvin_hobbes_provider_page_splitter_and_chronological_progression(tmp_
     assert mock_get.call_count == 2
 
 
+def test_extract_remember_notes():
+    from screamsheet.components.briefing.agenda import extract_remember_notes
+
+    assert extract_remember_notes(None) == []
+    assert extract_remember_notes("") == []
+    assert extract_remember_notes("Join Zoom Meeting https://zoom.us/j/123456\nPasscode: 999") == []
+    assert extract_remember_notes("Please remember: mid-sentence should not match") == []
+
+    # Inline single-line (case-insensitive)
+    assert extract_remember_notes("Flight AA 100\nremember: Passports, chargers") == [
+        "Passports, chargers"
+    ]
+
+    # Multi-line plain text & bullets + auto-generated Google Meet footer cutoff
+    desc_multiline = (
+        "Confirmation #ABC123\n\n"
+        "REMEMBER:\n"
+        "- Passports\n"
+        "* Phone chargers\n"
+        "PB&J & snacks <3\n\n"
+        "-::~:~::~:~:~:~:~:~:~:~:~:~:~:~::~:~::-\n"
+        "Join with Google Meet: https://meet.google.com/abc-defg-hij"
+    )
+    assert extract_remember_notes(desc_multiline) == [
+        "Passports",
+        "Phone chargers",
+        "PB&J & snacks <3",
+    ]
+
+    # Google Calendar HTML formatting
+    desc_html = (
+        "<p>Hotel check-in 3pm</p>"
+        "<p><b>Remember:</b></p>"
+        "<ul><li>Swimsuits</li><li>Sunscreen &amp; hats</li></ul>"
+    )
+    assert extract_remember_notes(desc_html) == ["Swimsuits", "Sunscreen & hats"]
+
+
+def test_agenda_renders_remember_notes_pdf_and_markdown(tmp_path):
+    from screamsheet.components.briefing.agenda import AgendaComponent
+
+    ref_dt = datetime(2026, 12, 26)
+    multi_day = [
+        {
+            "date": "2026-12-26",
+            "metadata": {"timezone": "America/New_York"},
+            "agenda": [
+                {
+                    "id": "evt-standup",
+                    "type": "event",
+                    "title": "Morning Standup",
+                    "time": "09:00 AM - 09:30 AM",
+                    "description": "Join Zoom Meeting https://zoom.us/j/999999",
+                },
+                {
+                    "id": "evt-trip",
+                    "type": "event",
+                    "title": "Family Road Trip",
+                    "time": "All Day",
+                    "allDay": True,
+                    "accessory": "Address: Cape May, NJ",
+                    "description": (
+                        "Hotel Confirmation #4412\n"
+                        "Remember:\n"
+                        "- Passports & IDs\n"
+                        "- Phone chargers <3"
+                    ),
+                },
+            ],
+            "sections": [],
+        },
+        {
+            "date": "2026-12-27",
+            "metadata": {"timezone": "America/New_York"},
+            "agenda": [
+                {
+                    "id": "evt-dinner",
+                    "type": "event",
+                    "title": "Beach Dinner",
+                    "time": "06:00 PM - 07:30 PM",
+                    "description": "remember: Bring gift card",
+                }
+            ],
+            "sections": [],
+        },
+    ]
+
+    agenda = AgendaComponent(
+        date=ref_dt,
+        multi_day_data=multi_day,
+        upcoming_days=1,
+        timezone="America/New_York",
+    )
+
+    md = agenda.render_markdown()
+    assert "zoom.us" not in md
+    assert "Hotel Confirmation" not in md
+    assert "**Remember:**\n- Passports & IDs\n- Phone chargers <3" in md
+    assert "**Remember:** Bring gift card" in md
+
+    # Full PDF build ensures ReportLab XML escaping handles '&' and '<3' cleanly
+    out_pdf = str(tmp_path / "trip_briefing.pdf")
+    sheet = MorningBriefingScreamsheet(
+        output_filename=out_pdf,
+        include_weather=False,
+        include_xkcd=False,
+        include_email_news=False,
+        date=ref_dt,
+    )
+    with patch.object(AgendaProvider, "get_multi_day_agenda", return_value=multi_day):
+        generated = sheet.generate()
+        assert generated == out_pdf
+
+
+
 
 
 

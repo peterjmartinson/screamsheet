@@ -257,7 +257,9 @@ def test_nfl_screamsheet_thursday_injuries(tmp_path, mock_nfl_provider):
 
 
 def test_nfl_screamsheet_friday_keys_to_victory(tmp_path, mock_nfl_provider):
+    from screamsheet.components.box_score import NFLBoxScoreComponent
     from screamsheet.components.game_scores import NFLGameScoresComponent
+    from screamsheet.components.news import NFLNewsComponent
     pdf_path = str(tmp_path / "nfl_friday.pdf")
     friday_date = datetime(2024, 9, 13)  # Friday (after TNF)
 
@@ -272,10 +274,14 @@ def test_nfl_screamsheet_friday_keys_to_victory(tmp_path, mock_nfl_provider):
         )
         assert sheet.strategy == NFLDayStrategy.KEYS_TO_VICTORY
         sections = sheet.build_sections()
-        # Friday includes Thursday Night Football score, Standings, and News (no injuries)
+        # Friday after TNF includes TNF score, Standings, and TNF Box Score on the back (no news/injuries)
         assert len(sections) == 3
         scores_sec = next(s for s in sections if isinstance(s, NFLGameScoresComponent))
         assert "Thursday Night Football" in scores_sec.title
+        box_sec = next(s for s in sections if isinstance(s, NFLBoxScoreComponent))
+        assert box_sec.team_id in (10, 15)
+        assert box_sec.title == "Thursday Night Football Box Score"
+        assert not any(isinstance(s, NFLNewsComponent) for s in sections)
         from screamsheet.components.nfl_injuries import NFLInjuriesComponent
         assert not any(isinstance(s, NFLInjuriesComponent) for s in sections)
 
@@ -870,6 +876,134 @@ def test_nfl_data_provider_get_standings_handles_stats_without_value():
     assert chiefs["conference"] == "AFC"
     assert chiefs["wins"] == 10
     assert pytest.approx(chiefs["winPercent"], rel=1e-3) == 0.769
+
+
+def test_nfl_saturday_recaps_friday_game_and_prioritizes_favorite_team(tmp_path, mock_nfl_provider):
+    """Saturday sheet ditches news and features favorite team's Friday game (e.g. Christmas Packers vs Bears)."""
+    from screamsheet.components.box_score import NFLBoxScoreComponent
+    from screamsheet.components.game_scores import NFLGameScoresComponent
+    from screamsheet.components.news import NFLNewsComponent
+
+    pdf_path = str(tmp_path / "nfl_saturday_christmas_recap.pdf")
+    friday_game_date = datetime(2026, 12, 25)
+    saturday_display_date = datetime(2026, 12, 26)
+
+    mock_nfl_provider.get_all_teams_for_date.return_value = [
+        (2, "Buffalo Bills"),
+        (7, "Denver Broncos"),
+        (9, "Green Bay Packers"),
+        (3, "Chicago Bears"),
+        (14, "Los Angeles Rams"),
+        (26, "Seattle Seahawks"),
+    ]
+    mock_nfl_provider.get_day_schedule.return_value = [
+        {
+            "away_team": "Cincinnati Bengals",
+            "home_team": "Indianapolis Colts",
+            "time_et": "4:30pm ET",
+            "broadcast": "NFLN",
+            "schedule_line": "Cincinnati Bengals @ Indianapolis Colts: 4:30pm ET (NFLN)",
+        }
+    ]
+
+    with patch("screamsheet.sports.nfl.NFLDataProvider", return_value=mock_nfl_provider):
+        sheet = NFLScreamsheet(
+            output_filename=pdf_path,
+            favorite_teams=[(21, "Philadelphia Eagles"), (9, "Green Bay Packers")],
+            date=friday_game_date,
+            display_date=saturday_display_date,
+        )
+        assert sheet.strategy == NFLDayStrategy.WEEKEND_PREP
+        sections = sheet.build_sections()
+        assert sheet.get_subtitle() == "Friday Game Recaps"
+
+        # News is ditched; scores + standings on front, Packers Box Score on back
+        assert not any(isinstance(s, NFLNewsComponent) for s in sections)
+        scores_sec = next(s for s in sections if isinstance(s, NFLGameScoresComponent))
+        assert scores_sec.upcoming_games == ["Cincinnati Bengals @ Indianapolis Colts: 4:30pm ET (NFLN)"]
+
+        box_sec = next(s for s in sections if isinstance(s, NFLBoxScoreComponent))
+        assert box_sec.team_id == 9
+        assert box_sec.title == "Green Bay Packers Box Score"
+        assert box_sec.is_primary_favorite is False
+        assert box_sec.page_slot == "back"
+
+        sheet.generate()
+        assert os.path.exists(pdf_path)
+        assert os.path.getsize(pdf_path) > 0
+
+
+def test_nfl_sunday_recaps_saturday_game_even_without_favorite(tmp_path, mock_nfl_provider):
+    """Sunday sheet ditches news and features a Saturday game when games were played Saturday."""
+    from screamsheet.components.box_score import NFLBoxScoreComponent
+    from screamsheet.components.game_scores import NFLGameScoresComponent
+    from screamsheet.components.news import NFLNewsComponent
+
+    pdf_path = str(tmp_path / "nfl_sunday_after_saturday_games.pdf")
+    saturday_game_date = datetime(2026, 12, 26)
+    sunday_display_date = datetime(2026, 12, 27)
+
+    mock_nfl_provider.get_all_teams_for_date.return_value = [
+        (4, "Cincinnati Bengals"),
+        (11, "Indianapolis Colts"),
+    ]
+    mock_nfl_provider.get_day_schedule.return_value = []
+
+    with patch("screamsheet.sports.nfl.NFLDataProvider", return_value=mock_nfl_provider):
+        sheet = NFLScreamsheet(
+            output_filename=pdf_path,
+            favorite_teams=[(21, "Philadelphia Eagles"), (9, "Green Bay Packers")],
+            date=saturday_game_date,
+            display_date=sunday_display_date,
+        )
+        assert sheet.strategy == NFLDayStrategy.GAMEDAY_CARD
+        sections = sheet.build_sections()
+        assert sheet.get_subtitle() == "Saturday Game Recaps"
+
+        assert any(isinstance(s, NFLGameScoresComponent) for s in sections)
+        assert not any(isinstance(s, NFLNewsComponent) for s in sections)
+        box_sec = next(s for s in sections if isinstance(s, NFLBoxScoreComponent))
+        assert box_sec.team_id in (4, 11)
+        assert box_sec.page_slot == "back"
+
+
+def test_nfl_provider_completed_games_filter():
+    """has_game and get_all_teams_for_date only count completed (STATUS_FINAL) games."""
+    from screamsheet.providers.nfl_provider import NFLDataProvider
+
+    with patch("requests.get") as mock_init_get:
+        mock_init_get.return_value.json.return_value = {}
+        mock_init_get.return_value.raise_for_status.return_value = None
+        provider = NFLDataProvider()
+
+    sample_scores = [
+        {
+            "gameId": "1",
+            "away_team": "Green Bay Packers",
+            "away_team_id": 9,
+            "home_team": "Chicago Bears",
+            "home_team_id": 3,
+            "status": "STATUS_FINAL",
+        },
+        {
+            "gameId": "2",
+            "away_team": "Philadelphia Eagles",
+            "away_team_id": 21,
+            "home_team": "Dallas Cowboys",
+            "home_team_id": 6,
+            "status": "STATUS_SCHEDULED",
+        },
+    ]
+
+    with patch.object(provider, "get_game_scores", return_value=sample_scores), \
+         patch.object(provider, "_get_team_name_lookup", return_value={9: "Green Bay Packers", 3: "Chicago Bears", 21: "Philadelphia Eagles", 6: "Dallas Cowboys"}):
+        assert provider.has_game(9, datetime(2026, 12, 25)) is True
+        assert provider.has_game(21, datetime(2026, 12, 25)) is False
+        assert provider.get_all_teams_for_date(datetime(2026, 12, 25)) == [
+            (3, "Chicago Bears"),
+            (9, "Green Bay Packers"),
+        ]
+
 
 
 

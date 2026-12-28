@@ -27,7 +27,7 @@ class NFLDataProvider(SportsDataProvider):
         self.current_season = self._get_current_season()
         self.current_week = self._get_current_week()
     
-    def get_game_scores(self, date: datetime = None, fallback_to_week: bool = False) -> list:
+    def get_game_scores(self, date: Optional[datetime] = None, fallback_to_week: bool = False) -> list:
         """
         Get NFL game scores for a specific date (or current/weekly slate).
         
@@ -438,6 +438,8 @@ class NFLDataProvider(SportsDataProvider):
         team_lookup = self._get_team_name_lookup()
         team_name = team_lookup.get(team_id, "")
         for g in scores:
+            if g.get("status") and g.get("status") != "STATUS_FINAL":
+                continue
             h_id = g.get("home_team_id")
             a_id = g.get("away_team_id")
             h_name = g.get("home_team")
@@ -447,8 +449,9 @@ class NFLDataProvider(SportsDataProvider):
 
         # Fall back to weekly scores search
         week_info = self._get_current_week(date) if date else self.current_week
+        season_year = self._get_current_season(date) if date else self.current_season
         if week_info:
-            weekly_scores = self._get_weekly_scores(self.current_season, week_info)
+            weekly_scores = self._get_weekly_scores(season_year, week_info)
             for g in weekly_scores:
                 if team_name and (team_name == g.get("home_team") or team_name == g.get("away_team")):
                     return g.get("gameId") or g.get("game_id")
@@ -561,11 +564,13 @@ class NFLDataProvider(SportsDataProvider):
             return []
 
     def has_game(self, team_id: int, date: Optional[datetime] = None) -> bool:
-        """Check if team played on the date (or in the current week)."""
+        """Check if team played a completed game on the date (or in the current week)."""
         team_lookup = self._get_team_name_lookup()
         team_name = team_lookup.get(team_id, "")
         scores = self.get_game_scores(date)
         for g in scores:
+            if g.get("status") and g.get("status") != "STATUS_FINAL":
+                continue
             h_id = g.get("home_team_id")
             a_id = g.get("away_team_id")
             h_name = g.get("home_team")
@@ -582,6 +587,8 @@ class NFLDataProvider(SportsDataProvider):
         name_to_id = {v: k for k, v in team_lookup.items()}
         teams = []
         for g in scores:
+            if g.get("status") and g.get("status") != "STATUS_FINAL":
+                continue
             h_id = g.get("home_team_id")
             a_id = g.get("away_team_id")
             h_name = g.get("home_team")
@@ -594,4 +601,4 @@ class NFLDataProvider(SportsDataProvider):
                 teams.append((a_id, a_name))
             elif a_name:
                 teams.append((name_to_id.get(a_name, 0), a_name))
-        return list(set(teams))
+        return list(dict.fromkeys(teams))

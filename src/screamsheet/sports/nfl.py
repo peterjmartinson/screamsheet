@@ -1,4 +1,5 @@
 """NFL screamsheet implementation."""
+import random
 from typing import List, Optional, Tuple
 from datetime import datetime, timedelta
 
@@ -49,6 +50,7 @@ class NFLScreamsheet(SportsScreamsheet):
         )
         self.router = ScreamSheetRouter(override_date=self.display_date or self.date)
         self.strategy = self.router.get_strategy(self.display_date or self.date)
+        self._has_yesterday_recap: bool = False
         fav_team_names = [t[1] for t in self.favorite_teams] if self.favorite_teams else []
         self.news_provider = NFLNewsProvider(
             favorite_teams=fav_team_names,
@@ -71,7 +73,50 @@ class NFLScreamsheet(SportsScreamsheet):
     def get_subtitle(self) -> Optional[str]:
         """Return clean, human-readable day subtitle in italics."""
         from .nfl_router import DAY_SUBTITLE_MAP
+        if self._has_yesterday_recap and self.strategy not in (
+            NFLDayStrategy.RECAP,
+            NFLDayStrategy.MNF_RECAP,
+            NFLDayStrategy.KEYS_TO_VICTORY,
+        ):
+            return f"{self.date.strftime('%A')} Game Recaps"
         return DAY_SUBTITLE_MAP.get(self.strategy, self.strategy.value)
+
+    def _resolve_yesterday_featured_team(
+        self,
+        yesterday_teams: List[Tuple[int, str]],
+    ) -> Tuple[Optional[Tuple[int, str]], bool, bool]:
+        """Resolve which team from yesterday's completed games to feature on the back page.
+
+        Prioritizes ``self.favorite_teams`` in order if any favorite played yesterday;
+        otherwise picks a completed game from ``yesterday_teams``.
+
+        Returns:
+            (featured_team, is_favorite_match, is_primary_favorite)
+        """
+        if not yesterday_teams:
+            return None, False, False
+
+        for idx, (fav_id, fav_name) in enumerate(self.favorite_teams):
+            fav_lower = (fav_name or "").strip().lower()
+            for yt_id, yt_name in yesterday_teams:
+                yt_lower = str(yt_name or "").strip().lower()
+                id_match = bool(fav_id and yt_id and int(fav_id) == int(yt_id))
+                name_match = bool(
+                    fav_lower
+                    and yt_lower
+                    and (
+                        fav_lower == yt_lower
+                        or fav_lower in yt_lower
+                        or yt_lower in fav_lower
+                    )
+                )
+                if id_match or name_match:
+                    resolved_id = int(yt_id) if yt_id else int(fav_id)
+                    resolved_name = fav_name or str(yt_name)
+                    return (resolved_id, resolved_name), True, (idx == 0)
+
+        chosen = random.choice(yesterday_teams)
+        return (int(chosen[0]), str(chosen[1])), False, False
 
     def get_date_string(self) -> str:
         """Return the formatted date string without cluttered season/week labels."""
@@ -120,7 +165,11 @@ class NFLScreamsheet(SportsScreamsheet):
         fav_id = fav_team[0] if fav_team else 0
         fav_name = fav_team[1] if fav_team else ""
 
-        featured = self._resolve_featured_team()
+        yesterday_teams = self.provider.get_all_teams_for_date(self.date) or []
+        featured, is_fav_match, is_primary = self._resolve_yesterday_featured_team(yesterday_teams)
+        has_yesterday_games = featured is not None
+        self._has_yesterday_recap = has_yesterday_games
+
         featured_id = featured[0] if featured else fav_id
         featured_name = featured[1] if featured else (fav_name or "NFL")
 
@@ -128,55 +177,56 @@ class NFLScreamsheet(SportsScreamsheet):
         injury_team_id = fav_id or featured_id
         injury_team_name = fav_name or featured_name
 
-        if self.strategy == NFLDayStrategy.RECAP:
-            sections.append(NFLGameScoresComponent(
-                title="NFL Game Scores",
-                provider=self.provider,
-                date=self.date,
-                upcoming_games=today_schedule_lines if (featured and featured_id) else None,
-            ))
-            sections.append(self.create_standings_component("NFL Standings"))
-            if featured and featured_id:
-                is_primary = bool(self.favorite_teams) and featured == self.favorite_teams[0]
-                box_section = NFLBoxScoreComponent(
-                    title=f"{featured_name} Box Score",
-                    provider=self.provider,
-                    team_id=featured_id,
-                    date=self.date,
-                    is_primary_favorite=is_primary,
-                    mad_fan=self.mad_fan,
+        def create_back_page_section(
+            news_title: str,
+            non_fav_box_title: Optional[str] = None,
+        ) -> Section:
+            if featured is not None:
+                feat_id, feat_name = featured
+                box_title = (
+                    non_fav_box_title
+                    if (non_fav_box_title and not is_fav_match)
+                    else f"{feat_name} Box Score"
                 )
-                box_section.page_slot = "back"
-                sections.append(box_section)
-            else:
-                sections.append(create_news_section("NFL Headlines & Recap"))
-
-        elif self.strategy == NFLDayStrategy.MNF_RECAP:
-            # Tuesday: Monday Night Football Recap
-            if self.provider.get_all_teams_for_date(self.date):
-                sections.append(NFLGameScoresComponent(
-                    title="Monday Night Football",
-                    provider=self.provider,
-                    date=self.date,
-                ))
-            sections.append(self.create_standings_component("NFL Standings & Division Check"))
-            if featured and featured_id:
-                is_primary = bool(self.favorite_teams) and featured == self.favorite_teams[0]
-                box_title = f"{featured_name} Box Score" if (self.favorite_teams and featured in self.favorite_teams) else "Monday Night Football Box Score"
                 box_section = NFLBoxScoreComponent(
                     title=box_title,
                     provider=self.provider,
-                    team_id=featured_id,
+                    team_id=feat_id,
                     date=self.date,
                     is_primary_favorite=is_primary,
                     mad_fan=self.mad_fan,
                 )
                 box_section.page_slot = "back"
-                sections.append(box_section)
-            else:
-                sections.append(create_news_section("NFL Headlines & News"))
+                return box_section
+            return create_news_section(news_title)
+
+        def create_scores_section(title: str = "NFL Game Scores") -> NFLGameScoresComponent:
+            return NFLGameScoresComponent(
+                title=title,
+                provider=self.provider,
+                date=self.date,
+                upcoming_games=today_schedule_lines if (has_yesterday_games and has_sched) else None,
+            )
+
+        if self.strategy == NFLDayStrategy.RECAP:
+            sections.append(create_scores_section("NFL Game Scores"))
+            sections.append(self.create_standings_component("NFL Standings"))
+            sections.append(create_back_page_section("NFL Headlines & Recap"))
+
+        elif self.strategy == NFLDayStrategy.MNF_RECAP:
+            if has_yesterday_games:
+                sections.append(create_scores_section("Monday Night Football"))
+            sections.append(self.create_standings_component("NFL Standings & Division Check"))
+            sections.append(
+                create_back_page_section(
+                    "NFL Headlines & News",
+                    non_fav_box_title="Monday Night Football Box Score",
+                )
+            )
 
         elif self.strategy == NFLDayStrategy.STANDINGS_AND_INJURIES:
+            if has_yesterday_games:
+                sections.append(create_scores_section("NFL Game Scores"))
             sections.append(self.create_standings_component("NFL Standings & Division Check"))
             if injury_team_id:
                 sections.append(NFLInjuriesComponent(
@@ -185,13 +235,17 @@ class NFLScreamsheet(SportsScreamsheet):
                     team_id=injury_team_id,
                     team_name=injury_team_name,
                 ))
-            sections.append(create_news_section("NFL Injury & Roster News"))
+            sections.append(create_back_page_section("NFL Injury & Roster News"))
 
         elif self.strategy == NFLDayStrategy.FILM_ROOM:
+            if has_yesterday_games:
+                sections.append(create_scores_section("NFL Game Scores"))
             sections.append(self.create_standings_component("NFL Standings & Power Metrics"))
-            sections.append(create_news_section("NFL Film Room & League Intel"))
+            sections.append(create_back_page_section("NFL Film Room & League Intel"))
 
         elif self.strategy == NFLDayStrategy.TNF_SCOUTING:
+            if has_yesterday_games:
+                sections.append(create_scores_section("NFL Game Scores"))
             sections.append(self.create_standings_component("NFL Standings"))
             if injury_team_id:
                 sections.append(NFLInjuriesComponent(
@@ -200,25 +254,29 @@ class NFLScreamsheet(SportsScreamsheet):
                     team_id=injury_team_id,
                     team_name=injury_team_name,
                 ))
-            sections.append(create_news_section("Thursday Night Football Preview & News"))
+            sections.append(create_back_page_section("Thursday Night Football Preview & News"))
 
         elif self.strategy == NFLDayStrategy.KEYS_TO_VICTORY:
-            # Show Thursday Night Football score on Friday if played yesterday
-            if self.provider.get_all_teams_for_date(self.date):
-                sections.append(NFLGameScoresComponent(
-                    title="Thursday Night Football",
-                    provider=self.provider,
-                    date=self.date,
-                ))
+            if has_yesterday_games:
+                sections.append(create_scores_section("Thursday Night Football"))
             sections.append(self.create_standings_component("NFL Standings & Playoff Picture"))
-            sections.append(create_news_section("Weekend Keys to Victory & News"))
+            sections.append(
+                create_back_page_section(
+                    "Weekend Keys to Victory & News",
+                    non_fav_box_title="Thursday Night Football Box Score",
+                )
+            )
 
         elif self.strategy == NFLDayStrategy.WEEKEND_PREP:
+            if has_yesterday_games:
+                sections.append(create_scores_section("NFL Game Scores"))
             sections.append(self.create_standings_component("NFL Standings"))
-            sections.append(create_news_section("Weekend Matchup Previews & Headlines"))
+            sections.append(create_back_page_section("Weekend Matchup Previews & Headlines"))
 
         else:
+            if has_yesterday_games:
+                sections.append(create_scores_section("NFL Game Scores"))
             sections.append(self.create_standings_component("NFL Standings"))
-            sections.append(create_news_section("Sunday Gameday News & Roster Updates"))
+            sections.append(create_back_page_section("Sunday Gameday News & Roster Updates"))
 
         return sections

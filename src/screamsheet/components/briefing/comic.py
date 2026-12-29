@@ -20,6 +20,7 @@ from ...providers.gocomics_provider import (
     resolve_comic_spec,
 )
 from ...providers.peanuts_provider import PeanutsSearchProvider
+from ...providers.wrong_hands_provider import WrongHandsProvider
 from ..base import ComponentLayoutSpec, ScreamsheetComponent
 from ..registry import ComponentRegistry
 from .xkcd import XKCDComponent
@@ -63,7 +64,7 @@ class ComicComponent(ScreamsheetComponent):
         title: Optional[str] = None,
         show_date: bool = False,
         max_width: float = 520.0,
-        max_height: float = 230.0,
+        max_height: Optional[float] = None,
         cache_dir: Optional[Path] = None,
         **kwargs: Any,
     ) -> None:
@@ -82,7 +83,12 @@ class ComicComponent(ScreamsheetComponent):
         self.target_date = date if date is not None else datetime.now()
         self.show_date = show_date
         self.max_width = max_width
-        self.max_height = max_height
+        resolved_max_height = (
+            float(max_height)
+            if max_height is not None
+            else (290.0 if self.endpoint == "wronghands" else 230.0)
+        )
+        self.max_height = resolved_max_height
         self.cache_dir = cache_dir or DEFAULT_COMICS_CACHE_DIR
         self.comic_data = comic_data
 
@@ -93,7 +99,7 @@ class ComicComponent(ScreamsheetComponent):
                 comic_data=comic_data,
                 title=resolved_title,
                 max_width=max_width,
-                max_height=max_height,
+                max_height=resolved_max_height,
             )
 
         super().__init__(
@@ -111,6 +117,8 @@ class ComicComponent(ScreamsheetComponent):
             return PeanutsSearchProvider(date=self.target_date, cache_dir=self.cache_dir)
         if self.endpoint == "calvinandhobbes":
             return CalvinHobbesProvider(date=self.target_date, cache_dir=self.cache_dir)
+        if self.endpoint == "wronghands":
+            return WrongHandsProvider(date=self.target_date, cache_dir=self.cache_dir)
         return GoComicsProvider(comic=self.comic_raw, date=self.target_date, cache_dir=self.cache_dir)
 
     def _setup_styles(self) -> None:

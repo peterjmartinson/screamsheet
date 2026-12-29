@@ -1648,6 +1648,106 @@ def test_agenda_renders_remember_notes_pdf_and_markdown(tmp_path):
         assert generated == out_pdf
 
 
+def test_wrong_hands_provider_rss_unseen_selection_and_pagination(tmp_path):
+    """WrongHandsProvider parses WordPress/ComicRSS feeds, skips avatars & seen strips, and paginates."""
+    from io import BytesIO
+    from PIL import Image as PILImage
+    from screamsheet.components.briefing.comic import ComicComponent
+    from screamsheet.db.comics_db import is_strip_seen
+    from screamsheet.providers.gocomics_provider import resolve_comic_spec
+    from screamsheet.providers.wrong_hands_provider import WrongHandsProvider
+
+    assert resolve_comic_spec("Wrong Hands") == ("wronghands", "Wrong Hands")
+    assert resolve_comic_spec("wrong-hands") == ("wronghands", "Wrong Hands")
+
+    comp = ComicComponent(comic="Wrong Hands", cache_dir=tmp_path)
+    assert isinstance(comp.provider, WrongHandsProvider)
+    assert comp.max_height == 290.0
+
+    buf = BytesIO()
+    PILImage.new("RGB", (604, 755), (255, 255, 255)).save(buf, format="JPEG")
+    jpg_bytes = buf.getvalue()
+
+    rss_page_1 = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+      <channel>
+        <title>Wrong Hands</title>
+        <item>
+          <title>Wrong Hands -- No more comics from gocomics</title>
+          <link>https://www.comicsrss.com</link>
+          <pubDate>Tue, 24 Jun 2025 07:00:00 GMT</pubDate>
+          <description><![CDATA[<p>Halted GoComics feeds.</p>]]></description>
+        </item>
+        <item>
+          <title>The Twelve Days of Austen</title>
+          <link>https://wronghands1.com/2026/12/25/the-twelve-days-of-austen/</link>
+          <pubDate>Fri, 25 Dec 2026 12:56:28 +0000</pubDate>
+          <content:encoded><![CDATA[
+            <img src="https://0.gravatar.com/avatar/abc?s=96" />
+            <img src="https://wronghands1.com/wp-content/uploads/2026/12/the-twelve-days-of-austen.jpg?w=604" />
+          ]]></content:encoded>
+        </item>
+      </channel>
+    </rss>"""
+
+    rss_page_2 = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0">
+      <channel>
+        <title>Wrong Hands</title>
+        <item>
+          <title>Deus Vult</title>
+          <link>https://wronghands1.com/2026/11/17/deus-vult/</link>
+          <pubDate>Tue, 17 Nov 2026 12:37:38 +0000</pubDate>
+          <description><![CDATA[
+            <p><img src="https://wronghands1.com/wp-content/uploads/2026/11/deus-vult.jpg?w=754" /></p>
+          ]]></description>
+        </item>
+      </channel>
+    </rss>"""
+
+    def _fake_get(url: str, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        if "paged=2" in url:
+            resp.text = rss_page_2
+        elif url.endswith("/feed/"):
+            resp.text = rss_page_1
+        elif url.endswith(".jpg"):
+            # Must have stripped ?w=604 / ?w=754
+            assert "?" not in url
+            resp.content = jpg_bytes
+        else:
+            resp.status_code = 404
+            resp.text = ""
+        return resp
+
+    db_file = tmp_path / "wh.db"
+    cache_dir = tmp_path / "wh_cache"
+    prov = WrongHandsProvider(db_path=db_file, cache_dir=cache_dir, max_pages=3)
+
+    with patch("screamsheet.providers.wrong_hands_provider.requests.get", side_effect=_fake_get) as mock_get:
+        # Day 1: picks page 1 comic, skipping notice & gravatar, stripping ?w=604
+        d1 = prov.get_comic(datetime(2026, 12, 28))
+        assert d1 is not None
+        assert d1["date"] == "2026-12-25"
+        assert d1["title"] == "Wrong Hands \u2014 The Twelve Days of Austen"
+        assert d1["img"] == "https://wronghands1.com/wp-content/uploads/2026/12/the-twelve-days-of-austen.jpg"
+        assert is_strip_seen("wronghands", "2026-12-25", db_path=db_file)
+        calls_after_d1 = mock_get.call_count
+
+        # Same-day re-run reuses daily manifest with zero HTTP requests
+        d1_again = prov.get_comic(datetime(2026, 12, 28))
+        assert d1_again is not None and d1_again["date"] == "2026-12-25"
+        assert mock_get.call_count == calls_after_d1
+
+        # Day 2 (no new post on page 1): walks to ?paged=2 and serves next unseen comic
+        d2 = prov.get_comic(datetime(2026, 12, 29))
+        assert d2 is not None
+        assert d2["date"] == "2026-11-17"
+        assert d2["title"] == "Wrong Hands \u2014 Deus Vult"
+        assert is_strip_seen("wronghands", "2026-11-17", db_path=db_file)
+
+
 
 
 

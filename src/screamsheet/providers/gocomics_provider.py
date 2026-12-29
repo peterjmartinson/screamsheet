@@ -41,6 +41,10 @@ KNOWN_COMICS: Dict[str, Tuple[str, str]] = {
     "foxtrot": ("foxtrot", "FoxTrot"),
     "pearlsbeforeswine": ("pearlsbeforeswine", "Pearls Before Swine"),
     "pearls before swine": ("pearlsbeforeswine", "Pearls Before Swine"),
+    "wronghands": ("wronghands", "Wrong Hands"),
+    "wrong hands": ("wronghands", "Wrong Hands"),
+    "wrong-hands": ("wronghands", "Wrong Hands"),
+    "wrong_hands": ("wronghands", "Wrong Hands"),
 }
 
 

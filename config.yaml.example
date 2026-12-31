@@ -68,7 +68,8 @@ soccer:
 
 # Weather locations for each screamsheet type.
 # Uses the National Weather Service API (US locations only).
-# Find lat/lon for your city at https://www.latlong.net/
+# You can specify EITHER location_name (or a plain string like `briefing: "Stowe, VT"`),
+# OR lat/lon (or `long`), OR both — missing coordinates/names are geocoded and cached automatically.
 weather:
   presidential:
     lat: 38.8951
@@ -190,7 +191,7 @@ news:
       - washington_post
 
 # Sky Tonight location.
-# Find lat/lon for your city at https://www.latlong.net/
+# Provide either location_name (geocoded automatically), lat/lon, or both.
 sky:
   lat: 40.02
   lon: -75.34

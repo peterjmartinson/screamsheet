@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional, Union
 
 import yaml
 
+from .geocoding import resolve_location_tuple
+
 # Project root is three levels above this file:
 #   src/screamsheet/config.py  →  src/screamsheet/  →  src/  →  project root
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -293,15 +295,20 @@ def _parse_french_mlb(raw: dict) -> FrenchMLBConfig:
 
 
 def _parse_weather_location(
-    raw: dict,
+    raw: Any,
     default_lat: float,
     default_lon: float,
     default_name: str,
 ) -> WeatherLocationConfig:
+    resolved = resolve_location_tuple(
+        raw,
+        default=(default_lat, default_lon, default_name),
+    )
+    assert resolved is not None
     return WeatherLocationConfig(
-        lat=float(raw.get("lat", default_lat)),
-        lon=float(raw.get("lon", default_lon)),
-        location_name=str(raw.get("location_name", default_name)),
+        lat=resolved[0],
+        lon=resolved[1],
+        location_name=resolved[2],
     )
 
 
@@ -351,13 +358,20 @@ def _parse_person(raw: dict) -> PersonConfig:
     )
 
 
-def _parse_sky(raw: dict) -> SkyConfig:
+def _parse_sky(raw: Any) -> SkyConfig:
+    if isinstance(raw, str):
+        resolved = resolve_location_tuple(raw, default=(40.0, -75.0, "My Location"))
+        assert resolved is not None
+        return SkyConfig(lat=resolved[0], lon=resolved[1], location_name=resolved[2])
+    raw = raw or {}
     sheet_style = str(raw.get("horoscope_style", "kepler"))
     people = [_parse_person(p) for p in raw.get("people", [])]
+    resolved = resolve_location_tuple(raw, default=(40.0, -75.0, "My Location"))
+    assert resolved is not None
     return SkyConfig(
-        lat=float(raw.get("lat", 40.0)),
-        lon=float(raw.get("lon", -75.0)),
-        location_name=str(raw.get("location_name", "My Location")),
+        lat=resolved[0],
+        lon=resolved[1],
+        location_name=resolved[2],
         people=people,
         horoscope_style=sheet_style,
     )
@@ -446,36 +460,38 @@ def _parse_weather_patterns(
         else WeatherLocationConfig(40.02, -75.34, "Bryn Mawr, PA")
     )
 
-    weather_raw = raw.get("weather") or raw.get("location") or {}
-    if isinstance(weather_raw, dict) and ("lat" in weather_raw or "lon" in weather_raw):
+    weather_raw = raw.get("weather") if "weather" in raw else raw.get("location")
+    if weather_raw is not None:
         weather_loc = _parse_weather_location(
             weather_raw, default_w.lat, default_w.lon, default_w.location_name
         )
-    elif "lat" in raw and "lon" in raw:
-        weather_loc = WeatherLocationConfig(
-            lat=float(raw["lat"]),
-            lon=float(raw["lon"]),
-            location_name=str(
-                raw.get("location_name") or raw.get("name") or default_w.location_name
-            ),
-        )
     else:
-        weather_loc = default_w
+        resolved_top = resolve_location_tuple(
+            raw,
+            default=(default_w.lat, default_w.lon, default_w.location_name),
+            allow_name_key=True,
+        )
+        assert resolved_top is not None
+        weather_loc = WeatherLocationConfig(
+            lat=resolved_top[0],
+            lon=resolved_top[1],
+            location_name=resolved_top[2],
+        )
 
     locs_raw = raw.get("locations")
     locations: List[WeatherPatternsLocationConfig] = []
     if isinstance(locs_raw, list) and locs_raw:
         for item in locs_raw:
-            if not isinstance(item, dict) or "lat" not in item or "lon" not in item:
+            resolved_item = resolve_location_tuple(item, default=None)
+            if resolved_item is None:
                 continue
-            name = str(item.get("name") or item.get("location_name") or "Location")
-            station_val = item.get("station")
-            snow_station_val = item.get("snow_station")
+            station_val = item.get("station") if isinstance(item, dict) else None
+            snow_station_val = item.get("snow_station") if isinstance(item, dict) else None
             locations.append(
                 WeatherPatternsLocationConfig(
-                    name=name,
-                    lat=float(item["lat"]),
-                    lon=float(item["lon"]),
+                    name=resolved_item[2],
+                    lat=resolved_item[0],
+                    lon=resolved_item[1],
                     station=str(station_val).strip() if station_val else None,
                     snow_station=str(snow_station_val).strip() if snow_station_val else None,
                 )

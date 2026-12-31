@@ -10,7 +10,10 @@ ScreamsheetOrder and pass it to ``runner.run_order()``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+
+from .geocoding import resolve_location_tuple
 
 
 class OrderValidationError(ValueError):
@@ -40,6 +43,38 @@ class WeatherLocationOptions:
     lat: float
     lon: float
     location_name: str
+
+
+def parse_weather_location(
+    raw: Any,
+    default: WeatherLocationOptions | None = None,
+    *,
+    allow_name_key: bool = True,
+    use_cache: bool = True,
+    db_path: Path | None = None,
+) -> WeatherLocationOptions | None:
+    """Resolve a string, mapping (name and/or lat+lon/long), or options object into ``WeatherLocationOptions``."""
+    if isinstance(raw, WeatherLocationOptions):
+        return raw
+    default_tuple = (
+        (default.lat, default.lon, default.location_name)
+        if default is not None
+        else None
+    )
+    resolved = resolve_location_tuple(
+        raw,
+        default=default_tuple,
+        allow_name_key=allow_name_key,
+        use_cache=use_cache,
+        db_path=db_path,
+    )
+    if resolved is None:
+        return None
+    return WeatherLocationOptions(
+        lat=resolved[0],
+        lon=resolved[1],
+        location_name=resolved[2],
+    )
 
 
 @dataclass
@@ -342,17 +377,9 @@ def build_custom_sheet_options_from_dict(
     subtitle = str(raw["subtitle"]) if raw.get("subtitle") is not None else None
 
     sheet_weather = default_weather
-    loc_raw = raw.get("weather") or raw.get("location")
-    if isinstance(loc_raw, dict) and "lat" in loc_raw and "lon" in loc_raw:
-        sheet_weather = WeatherLocationOptions(
-            lat=float(loc_raw["lat"]),
-            lon=float(loc_raw["lon"]),
-            location_name=str(
-                loc_raw.get("name")
-                or loc_raw.get("location_name")
-                or (default_weather.location_name if default_weather else "My Location")
-            ),
-        )
+    loc_raw = raw.get("weather") if "weather" in raw else raw.get("location")
+    if loc_raw is not None:
+        sheet_weather = parse_weather_location(loc_raw, default=default_weather)
 
     sheet_teams = raw.get("teams", raw.get("favorite_teams", [])) or []
     if isinstance(sheet_teams, str):
@@ -385,17 +412,9 @@ def build_custom_sheet_options_from_dict(
         mad_fan = bool(item.get("mad_fan", raw.get("mad_fan", False)))
 
         comp_weather = sheet_weather
-        comp_loc = item.get("weather") or item.get("location")
-        if isinstance(comp_loc, dict) and "lat" in comp_loc and "lon" in comp_loc:
-            comp_weather = WeatherLocationOptions(
-                lat=float(comp_loc["lat"]),
-                lon=float(comp_loc["lon"]),
-                location_name=str(
-                    comp_loc.get("name")
-                    or comp_loc.get("location_name")
-                    or (sheet_weather.location_name if sheet_weather else "My Location")
-                ),
-            )
+        comp_loc = item.get("weather") if "weather" in item else item.get("location")
+        if comp_loc is not None:
+            comp_weather = parse_weather_location(comp_loc, default=sheet_weather)
 
         extra_options: dict[str, Any] = dict(sheet_extra)
         extra_options.update(dict(item.get("options") or {}))

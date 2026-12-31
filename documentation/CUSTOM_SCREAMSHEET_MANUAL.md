@@ -18,9 +18,7 @@ email: peter.j.martinson@gmail.com
 destination: print
 
 location:
-  name: "Bryn Mawr, PA"
-  lat: 40.02
-  lon: -75.34
+  name: "Bryn Mawr, PA"   # (or shorthand `location: "Bryn Mawr, PA"`, or `{ lat: 40.02, lon: -75.34 }` — geocoded & cached automatically)
 
 sheets:
   # Standard pre-built template sheet:
@@ -54,7 +52,7 @@ When defining a custom sheet block under `sheets:`, the following top-level keys
 | `screamsheet_title` | `str` | `"Screamsheet"` | Main masthead title printed at the top of Page 1. |
 | `subtitle` | `str` | `None` | Optional italicized subtitle line displayed directly below `screamsheet_title` (above the date). |
 | `enabled` | `bool` | `true` | Set `enabled: false` to temporarily skip generating this custom sheet without deleting its YAML configuration. |
-| `location` / `weather` | `dict` | Subscriber's `location:` | Optional `{ name, lat, lon }` block overriding the subscriber's default location for all weather/sky components on this sheet. |
+| `location` / `weather` | `str \| dict` | Subscriber's `location:` | Optional `"City, ST"`, `{ name }`, `{ lat, lon }` (or `long`), or `{ name, lat, lon }` block overriding the subscriber's default location for all weather/sky components on this sheet. |
 
 ---
 
@@ -98,10 +96,8 @@ Every item in `components:` accepts:
   teams: [...]                # Optional: list of team names, nicknames, abbreviations, or {id, name} dicts
   max_articles: 4             # Optional (News components): number of articles to include (default: 4)
   mad_fan: false              # Optional (Box Score components): enraged hometown-fan recap on a loss
-  location:                   # Optional (Weather / Sky components): per-component location override
+  location:                   # Optional (Weather / Sky components): string, {name}, or {lat, lon/long}
     name: "Wildwood, NJ"
-    lat: 38.99
-    lon: -74.82
 ```
 
 > **Note on `teams:`**: You can specify teams using full names (`"Philadelphia Phillies"`), nicknames (`"Phillies"`, `"Flyers"`, `"76ers"`, `"Eagles"`), or abbreviations (`"PHI"`, `"GB"`). Team aliases are resolved automatically via the `screamsheet` team database.

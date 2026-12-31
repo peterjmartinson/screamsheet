@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from .components import ComponentRegistry
 from .factory import ScreamsheetFactory
+from .geocoding import resolve_location_tuple
 from .news.novelty import NoUnseenNewsError, subscriber_news_session
 from .order import (
     BriefingOrderOptions,
@@ -39,6 +40,7 @@ from .order import (
     WeatherLocationOptions,
     WeatherPatternsOrderOptions,
     WorldCupOrderOptions,
+    parse_weather_location,
 )
 from .config import (
     WeatherPatternsChartsConfig,
@@ -324,14 +326,17 @@ def _run_weather_patterns(
         )
     else:
         for item in (options.locations or [])[:1]:
-            if isinstance(item, dict) and "lat" in item and "lon" in item:
+            resolved_loc = resolve_location_tuple(item, default=None)
+            if resolved_loc is not None:
+                station_val = item.get("station") if isinstance(item, dict) else None
+                snow_val = item.get("snow_station") if isinstance(item, dict) else None
                 locs.append(
                     WeatherPatternsLocationConfig(
-                        name=str(item.get("name") or item.get("location_name") or "My Location"),
-                        lat=float(item["lat"]),
-                        lon=float(item["lon"]),
-                        station=str(item["station"]).strip() if item.get("station") else None,
-                        snow_station=str(item["snow_station"]).strip() if item.get("snow_station") else None,
+                        name=resolved_loc[2],
+                        lat=resolved_loc[0],
+                        lon=resolved_loc[1],
+                        station=str(station_val).strip() if station_val else None,
+                        snow_station=str(snow_val).strip() if snow_val else None,
                     )
                 )
     c_raw = options.charts or {}
@@ -505,7 +510,16 @@ def _build_component_from_spec(
         "horoscope",
     ):
         kwargs.setdefault("date", today)
-        w = spec.weather or sheet_weather
+        opt_loc = kwargs.pop("location", None)
+        opt_weather = kwargs.pop("weather", None)
+        w = spec.weather
+        if w is None and (opt_weather is not None or opt_loc is not None):
+            w = parse_weather_location(
+                opt_weather if opt_weather is not None else opt_loc,
+                default=sheet_weather,
+            )
+        if w is None:
+            w = sheet_weather
         if w is not None:
             kwargs.setdefault("lat", w.lat)
             kwargs.setdefault("lon", w.lon)
